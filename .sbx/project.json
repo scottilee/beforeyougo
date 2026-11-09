@@ -1,0 +1,16 @@
+{
+  "name": "beforeyougo",
+  "devPort": 5245,
+  "database": {
+    "mode": "root-compose"
+  },
+  "tools": {
+    "sqitch": true,
+    "aws": false,
+    "terraform": false,
+    "codex": true
+  },
+  "firewall": {
+    "domains": {}
+  }
+}

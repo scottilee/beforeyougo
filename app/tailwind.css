@@ -1,0 +1,124 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Tailwind v4: class-based dark mode (was darkMode: ["class"]). */
+@custom-variant dark (&:is(.dark *));
+
+/* Clinical Calm — trustworthy medical: cool desaturated teal, soft cards, airy. */
+:root {
+  --background: 192 26% 96%; /* #f3f7f8 */
+  --foreground: 207 21% 19%; /* #26313a ink */
+  --card: 0 0% 100%; /* #ffffff */
+  --card-foreground: 207 21% 19%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 207 21% 19%;
+  --primary: 188 55% 41%; /* #2f93a3 teal */
+  --primary-foreground: 0 0% 100%;
+  --secondary: 189 37% 93%; /* #e7f2f4 teal-soft */
+  --secondary-foreground: 188 55% 33%;
+  --muted: 192 26% 96%;
+  --muted-foreground: 209 10% 46%; /* #6a7681 */
+  --accent: 189 37% 93%; /* teal-soft */
+  --accent-foreground: 188 55% 33%;
+  --destructive: 344 54% 62%; /* #d36a86 soft pink/red */
+  --destructive-foreground: 0 0% 100%;
+  --success: 160 48% 44%; /* #3aa481 green */
+  --success-foreground: 0 0% 100%;
+  --border: 196 26% 92%; /* #e4ecef line */
+  --input: 196 26% 92%;
+  --ring: 188 55% 41%;
+  --radius: 0.875rem;
+  --chart-1: 188 55% 41%; /* teal */
+  --chart-2: 344 54% 62%; /* pink */
+  --chart-3: 160 48% 44%; /* green */
+  --chart-4: 189 37% 80%;
+  --chart-5: 207 21% 35%;
+}
+
+.dark {
+  --background: 203 27% 10%; /* #121a1f */
+  --foreground: 198 26% 93%; /* #e7eef1 */
+  --card: 205 25% 14%; /* #1a242b */
+  --card-foreground: 198 26% 93%;
+  --popover: 205 25% 14%;
+  --popover-foreground: 198 26% 93%;
+  --primary: 188 52% 52%; /* #46b3c4 brighter teal */
+  --primary-foreground: 203 27% 10%;
+  --secondary: 193 45% 16%; /* #16323a teal-soft dark */
+  --secondary-foreground: 188 52% 70%;
+  --muted: 205 25% 14%;
+  --muted-foreground: 204 13% 63%; /* #94a3ad */
+  --accent: 193 45% 16%;
+  --accent-foreground: 188 52% 70%;
+  --destructive: 344 50% 55%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 160 51% 52%; /* #46c39a */
+  --success-foreground: 203 27% 10%;
+  --border: 206 20% 21%; /* #2a363f */
+  --input: 206 20% 21%;
+  --ring: 188 52% 52%;
+  --chart-1: 188 52% 52%;
+  --chart-2: 344 50% 62%;
+  --chart-3: 160 51% 52%;
+  --chart-4: 193 30% 45%;
+  --chart-5: 198 26% 75%;
+}
+
+/* Map the runtime CSS variables to Tailwind theme tokens (replaces the
+   tailwind.config.ts `theme.extend`). `inline` keeps utilities referencing the
+   hsl(var(--…)) expressions so :root/.dark switching works at runtime. */
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-chart-1: hsl(var(--chart-1));
+  --color-chart-2: hsl(var(--chart-2));
+  --color-chart-3: hsl(var(--chart-3));
+  --color-chart-4: hsl(var(--chart-4));
+  --color-chart-5: hsl(var(--chart-5));
+
+  --font-sans:
+    "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+    "Segoe UI Symbol", "Noto Color Emoji";
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 6px);
+
+  /* Soft, low-contrast clinical elevation built on the cool ink color. */
+  --shadow-clinical: 0 8px 24px rgba(38, 49, 58, 0.04);
+  --shadow-clinical-md: 0 12px 36px rgba(38, 49, 58, 0.05);
+  --shadow-clinical-lg: 0 14px 40px rgba(38, 49, 58, 0.06);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Show red border on invalid inputs after user interaction */
+  input:user-invalid {
+    @apply border-red-500 ring-1 ring-red-500;
+  }
+}

@@ -1,0 +1,12 @@
+.react-router
+build
+node_modules
+coverage
+.git
+.github
+.githooks
+.env
+.env.*
+.vscode
+.DS_Store
+*.md

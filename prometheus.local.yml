@@ -1,0 +1,24 @@
+# Local-only Prometheus config for the docker-compose `metrics` profile.
+#
+# Scrapes this app's token-gated /metrics endpoint. The `credentials`
+# below MUST match PROMETHEUS_METRICS_TOKEN in your .env (default: devsecret). Prometheus
+# does not expand env vars in scrape configs, so the dev token is inlined here —
+# this file is for LOCAL development only; production scrape config lives with
+# your real Prometheus/Grafana Cloud setup.
+
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # The job name is cosmetic (a label on the scraped series); it is the app slug.
+  - job_name: beforeyougo
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials: devsecret
+    static_configs:
+      # The app runs on the host; reach it from the container. Port 3000 is the
+      # production `npm start` port (react-router-serve binds 0.0.0.0, no Host
+      # check). The `npm run dev` Vite server on 5173 binds localhost-only, so
+      # it isn't reachable from this container without --host + allowedHosts.
+      - targets: ["host.docker.internal:3000"]

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Pre-push gate: typecheck, lint, and tests must pass before pushing.
+# Installed via the package.json `prepare` script (git config core.hooksPath .githooks).
+set -e
+
+echo "▶ pre-push: lockfile in sync with package.json"
+# Reconcile package-lock.json metadata from package.json without a full install
+# (fast, no network for cached deps). If it drifts, `npm ci` — used by the Docker
+# build and CI — fails cryptically, so catch it here instead.
+npm install --package-lock-only --ignore-scripts >/dev/null 2>&1
+if ! git diff --quiet -- package-lock.json; then
+  echo "✗ package-lock.json was out of sync with package.json."
+  echo "  It has been reconciled in your working tree — review and commit it, then push again."
+  exit 1
+fi
+
+echo "▶ pre-push: typecheck"
+npm run typecheck
+
+echo "▶ pre-push: lint"
+npm run lint
+
+echo "▶ pre-push: tests"
+npm test
+
+echo "✓ pre-push checks passed"

@@ -1,0 +1,59 @@
+# Local services for development and testing.
+#
+# Postgres is pinned to the SAME major version used on the VPS so local == prod.
+# Object storage (S3/Garage) is a SHARED dev service — see the infrastructure repo's
+# dev/ stack and `dev/garage-init.sh <app>`; it's no longer run per-app here.
+#
+#   npm run db:local:up    # start Postgres (first run creates the roles + database)
+#   npm run db:deploy      # apply Sqitch migrations (as the migrate role)
+#   npm run db:local:down  # stop (keeps the volume; `docker compose down -v` wipes it)
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    # The container superuser only bootstraps; the app never connects as it.
+    # docker/initdb/01-roles.sql creates beforeyougo_migrate (owns the schema and
+    # objects; Sqitch connects as it via DB_MIGRATE_URL) and beforeyougo_runtime
+    # (DML only; the app connects as it via DATABASE_URL) — see that file for why.
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    # Host port is per-app (PG_PORT in .env) so multiple Better-Auth apps can run
+    # at once without colliding on 5432 — the container port stays 5432. `npm run
+    # db:local:up` probes for a free port and writes PG_PORT here + a matching
+    # DATABASE_URL and DB_MIGRATE_URL to .env (the file the app loads via --env-file).
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    # Postgres 18+ images store data in a version-specific subdirectory, so the
+    # mount goes at /var/lib/postgresql (NOT /var/lib/postgresql/data as in <=17).
+    volumes:
+      - pgdata:/var/lib/postgresql
+      # Runs only on FIRST init (empty data dir). `docker compose down -v` to redo.
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d beforeyougo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Local Prometheus for the `metrics` profile. Opt in with:
+  #   PROMETHEUS_METRICS_TOKEN=devsecret  (in .env, to match prometheus.local.yml)
+  #   docker compose --profile metrics up -d   →  http://localhost:9090
+  # then e.g. rate(http_request_duration_seconds_count[1m]) in the UI.
+  # NOTE: port 9090 is shared across the sibling apps' metrics profiles — run
+  # only ONE app's metrics profile at a time (or remap the host port here).
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["metrics"]
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.local.yml:/etc/prometheus/prometheus.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  pgdata:

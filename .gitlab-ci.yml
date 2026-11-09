@@ -1,0 +1,95 @@
+# GitLab-managed security scanning. SAST auto-detects the app's languages
+# (Node/TS); Secret Detection scans for committed credentials. Both inject
+# their jobs into the existing `test` stage.
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+stages:
+  - test
+  - build
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_TLS_CERTDIR: ""
+  APP_NAME: beforeyougo
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+
+# Hermetic gate: typecheck + lint + format + the default unit suite + build. No
+# database — the default `npm test` is Docker-free by design (DB-backed tests
+# live in test:db).
+# Node version matches .nvmrc, the engines pin and the Dockerfile (26.12.0).
+test:
+  stage: test
+  image: node:26.12.0-alpine
+  variables:
+    NODE_ENV: test
+  before_script:
+    - npm ci
+  # The same gate as `npm run check`, so CI cannot pass what the local gate fails.
+  script:
+    - npm run typecheck
+    - npm run lint
+    - npm run format:check
+    - npm run test
+    - npm run build
+
+# DB-gated integration suite against a throwaway Postgres service, using the same
+# migrate/runtime role split as local dev and prod (docker/initdb/01-roles.sql):
+# Sqitch deploys as the migrate role, the app under test connects as the runtime
+# role — so a migration that forgets its grants fails HERE, not in production.
+#
+# Debian-based image (not alpine): sqitch is a Debian package with no Alpine
+# equivalent. Services cannot mount initdb scripts, so the role SQL is applied
+# with psql from the job container instead.
+test:db:
+  stage: test
+  image: node:26.12.0-bookworm-slim
+  services:
+    - name: postgres:18-alpine
+      alias: postgres
+  variables:
+    NODE_ENV: test
+    # Credentials for the EPHEMERAL service only — they die with the job and are
+    # not secrets. Everything below references these variables rather than
+    # repeating values; a real secret belongs in GitLab CI/CD variables
+    # (Settings → CI/CD → Variables, masked), never in this file.
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: ci_superuser
+    POSTGRES_DB: postgres
+    PG_MIGRATE_PASSWORD: ci_migrate
+    PG_RUNTIME_PASSWORD: ci_runtime
+    DB_MIGRATE_URL: postgresql://beforeyougo_migrate:$PG_MIGRATE_PASSWORD@postgres:5432/beforeyougo
+    DATABASE_URL: postgresql://beforeyougo_runtime:$PG_RUNTIME_PASSWORD@postgres:5432/beforeyougo
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends sqitch libdbd-pg-perl postgresql-client
+    - npm ci
+  script:
+    # Create the roles, database and schema exactly as local dev does. The SQL
+    # reads PG_MIGRATE_PASSWORD / PG_RUNTIME_PASSWORD from the environment.
+    - PGPASSWORD=$POSTGRES_PASSWORD psql -v ON_ERROR_STOP=1 -h postgres -U $POSTGRES_USER -d $POSTGRES_DB -f docker/initdb/01-roles.sql
+    # Deploy the schema as the migrate role (sqitch.mjs prefers DB_MIGRATE_URL).
+    # Invokes sqitch.mjs directly — `npm run db:deploy` has a predb:deploy
+    # local-dev hook (Docker port sync) we don't want here.
+    - node scripts/sqitch.mjs deploy --verify
+    # The suite connects as the runtime role via DATABASE_URL.
+    - npm run test:db
+    # Every migration must also revert (with the data the suite left behind) and
+    # deploy again: a broken revert is found here, not during an incident.
+    - node scripts/sqitch.mjs revert -y
+    - node scripts/sqitch.mjs deploy --verify
+
+build:
+  stage: build
+  image: docker:27-dind
+  services:
+    - docker:27-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - docker build --build-arg COMMIT_SHA=$CI_COMMIT_SHA -t $CI_REGISTRY_IMAGE:$IMAGE_TAG .
+    - docker tag $CI_REGISTRY_IMAGE:$IMAGE_TAG $CI_REGISTRY_IMAGE:latest
+    - docker push $CI_REGISTRY_IMAGE:$IMAGE_TAG
+    - docker push $CI_REGISTRY_IMAGE:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
