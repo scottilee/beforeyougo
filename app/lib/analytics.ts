@@ -17,6 +17,12 @@ import posthog from "posthog-js";
 type EventMap = {
   /** The signed-in user opened their profile page from the nav. */
   profile_opened: Record<string, never>;
+  /** The subscriber opened the cancel flow (agent chat). */
+  cancel_flow_opened: Record<string, never>;
+  /** The subscriber used the always-visible one-step cancel instead of the chat. */
+  cancel_now_clicked: { from: "chat" | "account" };
+  /** The merchant opened the dashboard. */
+  merchant_dashboard_opened: Record<string, never>;
 };
 
 /**

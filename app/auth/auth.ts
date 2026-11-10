@@ -1,5 +1,6 @@
 import { redirect } from "react-router";
 import { auth } from "~/auth/auth.server";
+import { getRole } from "~/lib/retention/queries.server";
 
 // Session helpers, backed by Better Auth.
 //
@@ -48,4 +49,16 @@ export async function redirectIfLoggedIn(request: Request): Promise<null> {
     throw redirect("/home");
   }
   return null;
+}
+
+/**
+ * Require the merchant role (profile.role = 'merchant'). 404s rather than 403s so
+ * the dashboard's existence isn't advertised to subscribers.
+ */
+export async function requireMerchant(request: Request): Promise<{ userId: string; name: string }> {
+  const who = await requireProfile(request);
+  if ((await getRole(who.userId)) !== "merchant") {
+    throw new Response("Not found", { status: 404 });
+  }
+  return who;
 }

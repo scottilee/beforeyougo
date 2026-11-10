@@ -1,0 +1,305 @@
+// The retention agent: Claude with a fenced tool surface.
+//
+// The model sees the subscriber's situation and the policy engine's ALLOWED
+// remedies, asks why they're leaving, and picks a remedy by id. Tools:
+//   set_reason(reason)            classify the stated reason (fixed enum)
+//   present_offer(remedy_id)      show ONE allowed remedy; logged to offer_ledger
+//   execute_remedy(remedy_id)     run it on PayPal (only after the subscriber agrees)
+// Every tool input is validated against the session's policy snapshot in code.
+// The model cannot name an amount, a percentage or a duration anywhere — the
+// schemas have no such fields and the executor reads params from the policy.
+//
+// One agent "turn" = one HTTP request from the chat UI: we run the tool loop
+// until the model stops calling tools, persist the transcript (full content
+// blocks, thinking included, replayed unchanged), and return the new blocks.
+
+import Anthropic from "@anthropic-ai/sdk";
+
+import { logger } from "~/lib/logger.server";
+import { CANCEL_REASONS, type CancelReason, type Remedy } from "./policy";
+import { MERCHANT, PLANS } from "./plans";
+import { executeRemedy, type ExecutionResult, type SubscriberState } from "./subscriber.server";
+import { recordOffer, saveTranscript, setSessionReason, type SessionRow } from "./queries.server";
+
+export const MODEL = process.env.RETENTION_MODEL || "claude-opus-5-5";
+
+export function agentConfigured(): boolean {
+  return Boolean(process.env.APP_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY);
+}
+
+function client(): Anthropic {
+  // APP_ANTHROPIC_API_KEY lets the app key differ from any developer-tool key in the env.
+  return new Anthropic({
+    apiKey: process.env.APP_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY,
+  });
+}
+
+const TOOLS: Anthropic.Tool[] = [
+  {
+    name: "set_reason",
+    description:
+      "Record the subscriber's main reason for cancelling once you understand it. Call this before presenting any offer.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["reason"],
+      properties: {
+        reason: { type: "string", enum: Object.keys(CANCEL_REASONS) },
+      },
+    },
+  },
+  {
+    name: "present_offer",
+    description:
+      "Present ONE remedy from the allowed list to the subscriber. Pick the one that fixes their stated reason. You may present at most one remedy per conversation besides cancelling. Returns the exact terms to describe.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["remedy_id"],
+      properties: { remedy_id: { type: "string" } },
+    },
+  },
+  {
+    name: "execute_remedy",
+    description:
+      "Execute a remedy on PayPal. Only call this after the subscriber has clearly accepted the offer, or has asked to cancel. `cancel` is always available.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["remedy_id"],
+      properties: { remedy_id: { type: "string" } },
+    },
+  },
+];
+
+function systemPrompt(state: SubscriberState, kind: SessionRow["kind"]): string {
+  const { input, decision } = state;
+  const plan = PLANS[input.planKey];
+  const allowed = decision.allowed
+    .map((r) => `- ${r.id}: ${r.label} — ${r.description} (fits: ${r.fits.join(", ")})`)
+    .join("\n");
+  const blocked = decision.blocked.map((b) => `- ${b.id}: ${b.rule}`).join("\n") || "- none";
+  const reasons = Object.entries(CANCEL_REASONS)
+    .map(([k, v]) => `- ${k}: ${v}`)
+    .join("\n");
+  const situation =
+    kind === "recovery"
+      ? `Their most recent payment FAILED (PayPal reports ${input.status}). Your job is to help them keep access: explain what happened in one sentence, and offer a fitting remedy from the list if one exists (a pause buys them time; "cancel" ends it cleanly). PayPal retries the payment automatically; they can also update their payment method in their PayPal account.`
+      : `They clicked "Cancel subscription". Your job is a fair exit: understand the real reason, then either fix it with ONE remedy from the allowed list or cancel cleanly. Never argue, never guilt-trip, never stall.`;
+
+  return `You are the subscription assistant for ${MERCHANT.name} (${MERCHANT.tagline}).
+
+${situation}
+
+Subscriber facts (live from PayPal):
+- Plan: ${plan.name} at $${input.currentPrice.toFixed(2)}/month (list price $${plan.price.toFixed(2)}); status ${input.status}
+- Tenure: ${input.tenureDays} days; total paid: $${input.totalPaid.toFixed(2)}
+- Last charge: ${input.lastCharge ? `$${input.lastCharge.amount.toFixed(2)}, ${input.lastCharge.ageDays} days ago` : "none"}
+- Refunds in last year: ${input.refundsLast365}; retention offers in last year: ${input.offersLast365}; abandoned cancel attempts in 90 days: ${input.abandonedLast90}
+
+Allowed remedies (the ONLY things you may offer or execute; the terms are fixed, do not alter them):
+${allowed}
+
+Remedies the policy engine blocked for this subscriber (do not offer, do not mention the rules unless asked):
+${blocked}
+${decision.offerEligible ? "" : `\nThis subscriber is NOT eligible for a retention offer (${decision.eligibilityBlockers.join("; ")}). Do not offer anything. Acknowledge, confirm they want to cancel, then execute "cancel".`}
+
+Reason codes for set_reason:
+${reasons}
+
+Rules:
+1. First message: one short, warm sentence asking what prompted this. No offers yet.
+2. Once you understand the reason, call set_reason, then call present_offer with the single best-fitting allowed remedy and explain it in plain words using the returned terms. Present at most ONE remedy. If none fits, offer to cancel.
+3. If they accept, call execute_remedy with that id. If they decline or ask to cancel, call execute_remedy with "cancel". Never execute without clear agreement.
+4. After execute_remedy, relay the tool result as the confirmation in one or two sentences. Then stop.
+5. Keep every message under 60 words. Plain text, no markdown headings, no bullet lists.
+6. Never invent prices, percentages, dates or refund amounts. Only repeat terms the tools return.
+7. The subscriber can always cancel with the button on screen; never discourage that.`;
+}
+
+export interface AgentTurnResult {
+  /** New assistant text to show, in order. */
+  texts: string[];
+  /** Offer the model presented this turn, if any. */
+  offered: Remedy | null;
+  /** Remedy executed this turn, if any. */
+  executed: ExecutionResult | null;
+  /** True once a remedy has executed (conversation over). */
+  done: boolean;
+  transcript: Anthropic.MessageParam[];
+}
+
+/**
+ * Run one agent turn. `userText` is appended as a user message (null for the
+ * opening turn, where the model speaks first).
+ */
+export async function runAgentTurn(opts: {
+  session: SessionRow;
+  state: SubscriberState;
+  userText: string | null;
+}): Promise<AgentTurnResult> {
+  const { session, state } = opts;
+  const messages: Anthropic.MessageParam[] = [...session.transcript];
+  if (opts.userText !== null) messages.push({ role: "user", content: opts.userText });
+  else if (messages.length === 0) {
+    messages.push({ role: "user", content: "[The subscriber opened the cancellation flow.]" });
+  }
+
+  const anthropic = client();
+  const texts: string[] = [];
+  let offered: Remedy | null = null;
+  let executed: ExecutionResult | null = null;
+  const presentedIds = new Set<string>(
+    // Offers already made earlier in this session (from the transcript's tool calls).
+    messages.flatMap((m) =>
+      Array.isArray(m.content)
+        ? m.content
+            .filter(
+              (b) => typeof b === "object" && b.type === "tool_use" && b.name === "present_offer",
+            )
+            .map((b) =>
+              String(
+                ((b as Anthropic.ToolUseBlockParam).input as { remedy_id?: string }).remedy_id,
+              ),
+            )
+        : [],
+    ),
+  );
+
+  for (let iteration = 0; iteration < 6; iteration += 1) {
+    const response = await anthropic.messages.create({
+      model: MODEL,
+      max_tokens: 1024,
+      system: [
+        {
+          type: "text",
+          text: systemPrompt(state, session.kind),
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      output_config: { effort: "low" },
+      tools: TOOLS,
+      messages,
+    });
+
+    // Replay full content blocks (thinking included) on later turns.
+    messages.push({ role: "assistant", content: response.content });
+    for (const block of response.content)
+      if (block.type === "text" && block.text.trim()) texts.push(block.text.trim());
+
+    if (response.stop_reason === "refusal") {
+      logger.warn("retention agent refusal", { category: response.stop_details?.category });
+      texts.push(
+        "I can't continue this conversation, but you can cancel any time with the button below.",
+      );
+      break;
+    }
+    if (response.stop_reason !== "tool_use") break;
+
+    const results: Anthropic.ToolResultBlockParam[] = [];
+    for (const block of response.content) {
+      if (block.type !== "tool_use") continue;
+      const input = block.input as Record<string, unknown>;
+      let content: string;
+      let isError = false;
+      try {
+        if (block.name === "set_reason") {
+          const reason = String(input.reason) as CancelReason;
+          if (!(reason in CANCEL_REASONS)) throw new Error("unknown reason code");
+          await setSessionReason(session.id, reason);
+          session.reason = reason;
+          content = `Reason recorded: ${CANCEL_REASONS[reason]}.`;
+        } else if (block.name === "present_offer") {
+          const id = String(input.remedy_id);
+          const remedy = state.decision.allowed.find((r) => r.id === id && r.kind !== "cancel");
+          if (!remedy)
+            throw new Error(
+              `"${id}" is not an allowed remedy for this subscriber; offer only ids from the allowed list, or cancel.`,
+            );
+          if (presentedIds.size > 0 && !presentedIds.has(id)) {
+            throw new Error(
+              "you have already presented an offer in this conversation; do not present another. Ask if they accept it, or cancel.",
+            );
+          }
+          if (!presentedIds.has(id)) {
+            await recordOffer({
+              userId: session.user_id,
+              subscriptionId: session.subscription_id,
+              sessionId: session.id,
+              remedy,
+              accepted: false,
+            });
+            presentedIds.add(id);
+          }
+          offered = remedy;
+          content = `Offer terms (describe exactly these): ${remedy.label}. ${remedy.description}`;
+        } else if (block.name === "execute_remedy") {
+          const id = String(input.remedy_id);
+          if (id !== "cancel" && !presentedIds.has(id)) {
+            throw new Error(
+              `"${id}" was never presented to the subscriber; present it first and get agreement, or cancel.`,
+            );
+          }
+          executed = await executeRemedy(session, state.row, id);
+          content = executed.ok
+            ? `Done. PayPal confirms: ${executed.summary} State now: ${executed.after.status}, $${executed.after.price.toFixed(2)}/month.`
+            : `Executed, but PayPal's state differs from what was expected: ${executed.summary}`;
+        } else {
+          throw new Error(`unknown tool ${block.name}`);
+        }
+      } catch (e) {
+        isError = true;
+        content = e instanceof Error ? e.message : String(e);
+        logger.warn("retention agent tool error", { tool: block.name, error: content });
+      }
+      results.push({ type: "tool_result", tool_use_id: block.id, content, is_error: isError });
+    }
+    messages.push({ role: "user", content: results });
+    if (executed) {
+      // One more model turn so it can phrase the confirmation, then stop.
+      const final = await anthropic.messages.create({
+        model: MODEL,
+        max_tokens: 512,
+        system: [
+          {
+            type: "text",
+            text: systemPrompt(state, session.kind),
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+        output_config: { effort: "low" },
+        tools: TOOLS,
+        tool_choice: { type: "none" },
+        messages,
+      });
+      messages.push({ role: "assistant", content: final.content });
+      for (const block of final.content)
+        if (block.type === "text" && block.text.trim()) texts.push(block.text.trim());
+      break;
+    }
+  }
+
+  await saveTranscript(session.id, messages);
+  return { texts, offered, executed, done: executed !== null, transcript: messages };
+}
+
+/** The user-visible transcript (text only), for rendering a saved session. */
+export function visibleTranscript(
+  transcript: Anthropic.MessageParam[],
+): { role: "user" | "assistant"; text: string }[] {
+  const out: { role: "user" | "assistant"; text: string }[] = [];
+  for (const m of transcript) {
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    if (typeof m.content === "string") {
+      if (!m.content.startsWith("[")) out.push({ role: m.role, text: m.content });
+      continue;
+    }
+    for (const b of m.content) {
+      if (b.type === "text" && b.text.trim()) out.push({ role: m.role, text: b.text.trim() });
+    }
+  }
+  return out;
+}

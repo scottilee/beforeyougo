@@ -8,17 +8,23 @@ import { siteConfig } from "~/lib/site-config";
 
 type NavBarProps = {
   userId: string | null;
+  role?: "subscriber" | "merchant" | null;
 };
 
-const navLinks = [
-  { to: "/home", label: "Home" },
+const baseLinks = [
+  { to: "/home", label: "My subscription" },
+  { to: "/pricing", label: "Plans" },
   { to: "/profile", label: "Profile" },
 ];
 
 const linkClass =
   "font-medium text-muted-foreground hover:text-foreground focus:outline-none focus:text-foreground";
 
-export function NavBar({ userId }: NavBarProps) {
+export function NavBar({ userId, role }: NavBarProps) {
+  const navLinks =
+    role === "merchant"
+      ? [...baseLinks, { to: "/merchant", label: "Merchant dashboard" }]
+      : baseLinks;
   return (
     <header className="flex flex-wrap sm:justify-start sm:flex-nowrap w-full bg-background text-sm py-4 border-b border-border">
       <nav className="max-w-[85rem] w-full mx-auto px-4 sm:px-10 flex items-center justify-between">

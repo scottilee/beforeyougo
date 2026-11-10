@@ -14,6 +14,7 @@ import { useContext } from "react";
 import type { Route } from "./+types/root";
 
 import { NavBar } from "~/components/NavBar";
+import { getRole } from "~/lib/retention/queries.server";
 import { ThemeProvider } from "~/components/theme-provider";
 import "./tailwind.css";
 import { getAuthFromRequest } from "./auth/auth";
@@ -44,8 +45,10 @@ export const links: LinksFunction = () => [
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const userId = await getAuthFromRequest(request);
+  const role = userId ? await getRole(userId) : null;
   return data({
     userId,
+    role,
     // Only public values — bridged to the browser via window.__ENV below.
     ENV: {
       SENTRY_DSN: process.env.SENTRY_DSN ?? "",
@@ -65,6 +68,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   // crashing on destructure.
   const rootData = useRouteLoaderData<typeof loader>("root");
   const userId = rootData?.userId ?? null;
+  const role = rootData?.role ?? null;
   const ENV = rootData?.ENV ?? { SENTRY_DSN: "", POSTHOG_KEY: "", POSTHOG_HOST: "/ingest" };
   // Per-request CSP nonce (server-only; empty on the client, which is fine —
   // React does not re-emit the nonce during hydration). Every inline <script>
@@ -103,7 +107,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           userId={userId}
         >
           <ThemeProvider defaultTheme="system" storageKey="theme">
-            <NavBar userId={userId} />
+            <NavBar userId={userId} role={role} />
             {/* Skip-link target. tabIndex=-1 so the anchor jump moves focus here
                 in every browser (Safari ignores non-focusable targets). */}
             <div id="main" tabIndex={-1} className="outline-none">

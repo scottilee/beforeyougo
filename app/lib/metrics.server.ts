@@ -234,7 +234,13 @@ export type DomainAction =
   | "password_reset_request"
   | "password_reset_complete"
   | "profile_update"
-  | "admin_action";
+  | "admin_action"
+  // Retention (BeforeYouGo): a cancel flow opened, a remedy executed, a cancel executed,
+  // a PayPal webhook handled.
+  | "retention_start"
+  | "retention_remedy"
+  | "retention_cancel"
+  | "webhook_receive";
 
 export type DomainOutcome = "success" | "validation_error" | "error" | "blocked";
 
