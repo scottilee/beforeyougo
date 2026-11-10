@@ -9,19 +9,41 @@ import { getAuthFromRequest } from "~/auth/auth";
 import { createSubscription, paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT, PLANS, paypalPlanId, type PlanKey } from "~/lib/retention/plans";
 import { getSubscriptionForUser } from "~/lib/retention/queries.server";
+import { claimableWinback } from "~/lib/retention/winback.server";
+import { getWinback } from "~/lib/retention/queries.server";
 import { siteConfig } from "~/lib/site-config";
 import { PlanCard } from "~/components/PlanCard";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const userId = await getAuthFromRequest(request);
   const existing = userId ? await getSubscriptionForUser(userId) : null;
-  return data({
-    loggedIn: Boolean(userId),
-    hasSubscription: Boolean(
-      existing && existing.status !== "CANCELLED" && existing.status !== "EXPIRED",
-    ),
-    configured: paypalConfigured(),
-  });
+  // A win-back email links here with ?offer=<reminder id>. Validate it for the
+  // signed-in subscriber and remember it in a cookie so /paypal/return can apply
+  // the fixed rejoin price to the new subscription.
+  const offerId = new URL(request.url).searchParams.get("offer");
+  const headers = new Headers();
+  let offer: { pct: number; cycles: number } | null = null;
+  if (offerId) {
+    const row = userId ? await claimableWinback(offerId, userId) : await getWinback(offerId);
+    if (row?.offer && row.status === "sent") {
+      offer = row.offer;
+      headers.append(
+        "Set-Cookie",
+        `winback_offer=${row.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}`,
+      );
+    }
+  }
+  return data(
+    {
+      offer,
+      loggedIn: Boolean(userId),
+      hasSubscription: Boolean(
+        existing && existing.status !== "CANCELLED" && existing.status !== "EXPIRED",
+      ),
+      configured: paypalConfigured(),
+    },
+    { headers },
+  );
 }
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -56,7 +78,7 @@ const next = [
 ] as const;
 
 export default function Pricing() {
-  const { loggedIn, hasSubscription, configured } = useLoaderData<typeof loader>();
+  const { loggedIn, hasSubscription, configured, offer } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
   const nav = useNavigation();
   const cancelled = params.get("cancelled") === "1";
@@ -73,6 +95,13 @@ export default function Pricing() {
         </p>
       </div>
 
+      {offer && !hasSubscription && (
+        <p className="mt-6 rounded-[18px] border-[1.5px] border-brand bg-card p-4 text-ink-soft">
+          Welcome back. Your first {offer.cycles === 1 ? "cycle is" : `${offer.cycles} cycles are`}{" "}
+          {Math.round(offer.pct * 100)}% off; it applies automatically after you subscribe.
+          {!loggedIn && " Sign in with the account you had before so we can match it."}
+        </p>
+      )}
       {cancelled && (
         <p className="mt-6 rounded-[18px] bg-card p-4 text-sm text-ink-soft">
           No problem — nothing was charged. Pick a plan whenever you&apos;re ready.

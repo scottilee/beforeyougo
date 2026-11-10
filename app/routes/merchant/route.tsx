@@ -1,17 +1,21 @@
 // Merchant dashboard: every retention session (reason, remedy, net revenue
 // saved) and the raw webhook log, in AG Grid. Merchant role only.
 import { useEffect, useState } from "react";
-import { data, type LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useNavigate } from "react-router";
+import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { Form, useLoaderData, useNavigate, useNavigation } from "react-router";
 
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { requireMerchant } from "~/auth/auth";
 import { HORIZON_CYCLES } from "~/lib/retention/policy";
 import {
+  getWinback,
   listSentEmails,
   listSessionsForDashboard,
   listWebhookEvents,
+  listWinbacks,
 } from "~/lib/retention/queries.server";
+import { sendDueWinbacks, sendWinback } from "~/lib/retention/winback.server";
 import { resumeDuePauses } from "~/lib/retention/subscriber.server";
 import { paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT } from "~/lib/retention/plans";
@@ -20,29 +24,44 @@ import { SessionsGrid, WebhooksGrid } from "~/components/SessionsGrid";
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireMerchant(request);
   if (paypalConfigured()) await resumeDuePauses().catch(() => 0);
+  // Due win-back reminders go out whenever the dashboard loads (no separate cron).
+  await sendDueWinbacks(new URL(request.url).origin).catch(() => 0);
   const demoMail = (process.env.NOTIFY_EMAIL_TRANSPORT || process.env.NOTIFY_TRANSPORT) === "demo";
-  const [sessions, webhooks, outbox] = await Promise.all([
+  const [sessions, webhooks, outbox, reminders] = await Promise.all([
     listSessionsForDashboard(),
     listWebhookEvents(),
     demoMail ? listSentEmails() : Promise.resolve([]),
+    listWinbacks(),
   ]);
   const real = sessions.filter((s) => !s.simulated);
   const completed = real.filter((s) => s.status === "completed");
   const stats = {
     sessions: real.length,
-    retained: completed.filter((s) => s.remedy && s.remedy !== "cancel").length,
-    cancelled: completed.filter((s) => s.remedy === "cancel").length,
+    retained: completed.filter((s) => s.remedy && !/cancel$/.test(s.remedy)).length,
+    cancelled: completed.filter((s) => s.remedy && /cancel$/.test(s.remedy)).length,
     abandoned: real.filter((s) => s.status === "abandoned").length,
     noOffer: real.filter((s) => !s.offer_eligible).length,
     netSaved: completed.reduce((sum, s) => sum + Number(s.net_saved ?? 0), 0),
     offerCost: completed.reduce((sum, s) => sum + Number(s.offer_cost ?? 0), 0),
   };
-  return data({ sessions, webhooks, stats, outbox, demoMail });
+  return data({ sessions, webhooks, stats, outbox, demoMail, reminders });
+}
+
+/** Merchant actions: send a scheduled win-back reminder now (ahead of its date). */
+export async function action({ request }: ActionFunctionArgs) {
+  await requireMerchant(request);
+  const form = await request.formData();
+  if (form.get("intent") === "send_reminder") {
+    const row = await getWinback(String(form.get("id") ?? ""));
+    if (row) await sendWinback(row, new URL(request.url).origin);
+  }
+  return redirect("/merchant");
 }
 
 export default function Merchant() {
-  const { sessions, webhooks, stats, outbox, demoMail } = useLoaderData<typeof loader>();
+  const { sessions, webhooks, stats, outbox, demoMail, reminders } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
+  const nav = useNavigation();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -147,6 +166,62 @@ export default function Merchant() {
                   w.resource_id ?? "",
                 ])}
             />
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Win-back reminders</CardTitle>
+          <CardDescription>
+            Subscribers who left and asked to hear from us once. The reason fixed the timing and the
+            offer; the email carries a link that applies the offer to a new subscription. Due
+            reminders go out when this page loads; “Send now” sends one early.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {reminders.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None scheduled.</p>
+          ) : (
+            <ul className="divide-y divide-border text-sm">
+              {reminders.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <span>
+                    <span className="font-medium">{r.subscriber}</span>{" "}
+                    <span className="text-muted-foreground">
+                      · {r.kind.replaceAll("_", " ")} · reason{" "}
+                      {r.reason?.replaceAll("_", " ") ?? "—"} ·{" "}
+                      {r.offer
+                        ? `${Math.round(r.offer.pct * 100)}% off ${r.offer.cycles} cycle${r.offer.cycles === 1 ? "" : "s"}`
+                        : "no offer"}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    <span className="text-muted-foreground">
+                      {r.status === "scheduled"
+                        ? `due ${new Date(r.due_at).toLocaleDateString()}`
+                        : r.status === "sent"
+                          ? `sent ${new Date(r.sent_at!).toLocaleDateString()}`
+                          : r.status}
+                    </span>
+                    {r.status === "scheduled" && (
+                      <Form method="post">
+                        <input type="hidden" name="intent" value="send_reminder" />
+                        <input type="hidden" name="id" value={r.id} />
+                        <Button
+                          type="submit"
+                          variant="outline-soft"
+                          size="sm"
+                          disabled={nav.state !== "idle"}
+                        >
+                          Send now
+                        </Button>
+                      </Form>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>

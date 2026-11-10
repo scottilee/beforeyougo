@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { allowedRemedy, decidePolicy, netSaved, type PolicyInput } from "./policy";
+import {
+  RULES,
+  allowedRemedy,
+  cheaperPlans,
+  decidePolicy,
+  decideWinback,
+  isExit,
+  money,
+  netSaved,
+  type PolicyInput,
+} from "./policy";
 
 const base: PolicyInput = {
   planKey: "premium",
   currentPrice: 29,
+  currency: "USD",
   status: "ACTIVE",
   tenureDays: 10,
   totalPaid: 29,
-  lastCharge: { amount: 29, ageDays: 10, captureId: "CAP1" },
+  lastCharge: { amount: 29, ageDays: 10, captureId: "CAP1", refunded: 0 },
   refundsLast365: 0,
   offersLast365: 0,
   abandonedLast90: 0,
@@ -16,22 +27,30 @@ const base: PolicyInput = {
 const ids = (d: ReturnType<typeof decidePolicy>) => d.allowed.map((r) => r.id);
 
 describe("policy engine", () => {
-  it("new premium subscriber: pause 1, 20% off, downgrade, full refund, cancel", () => {
+  it("new premium subscriber: pause, 20% off, downgrade, full refund (keep or cancel), cancel", () => {
     const d = decidePolicy(base);
     expect(d.offerEligible).toBe(true);
-    expect(ids(d)).toEqual(["pause_1", "discount_20", "downgrade_basic", "refund_full", "cancel"]);
+    expect(ids(d)).toEqual([
+      "pause_1",
+      "discount_20",
+      "downgrade_basic",
+      "refund_full",
+      "refund_full_cancel",
+      "cancel",
+    ]);
     expect(d.blocked.map((b) => b.id)).toContain("pause_2");
     // Fixed amounts, never model-supplied.
     expect(allowedRemedy(d, "discount_20")?.params.newPrice).toBe(23.2);
     expect(allowedRemedy(d, "refund_full")?.params.refundAmount).toBe(29);
+    expect(allowedRemedy(d, "downgrade_basic")?.params.targetPlan).toBe("basic");
   });
 
-  it("long tenure unlocks 2-month pause, 30% off and halves an older refund", () => {
+  it("long tenure unlocks the longer pause, 30% off and halves an older refund", () => {
     const d = decidePolicy({
       ...base,
       tenureDays: 400,
       totalPaid: 380,
-      lastCharge: { amount: 29, ageDays: 20, captureId: "CAP2" },
+      lastCharge: { amount: 29, ageDays: 20, captureId: "CAP2", refunded: 0 },
     });
     expect(ids(d)).toEqual([
       "pause_1",
@@ -39,6 +58,7 @@ describe("policy engine", () => {
       "discount_30",
       "downgrade_basic",
       "refund_half",
+      "refund_half_cancel",
       "cancel",
     ]);
     expect(allowedRemedy(d, "discount_30")?.params.newPrice).toBe(20.3);
@@ -52,33 +72,28 @@ describe("policy engine", () => {
     expect(d.eligibilityBlockers[0]).toMatch(/365 days/);
   });
 
-  it("repeat start-and-abandon (2+ in 90 days) gets no offer", () => {
-    const d = decidePolicy({ ...base, abandonedLast90: 2 });
+  it("repeat start-and-abandon gets no offer", () => {
+    const d = decidePolicy({ ...base, abandonedLast90: RULES.offers.abandonLimit });
     expect(d.offerEligible).toBe(false);
     expect(ids(d)).toEqual(["cancel"]);
     expect(decidePolicy({ ...base, abandonedLast90: 1 }).offerEligible).toBe(true);
   });
 
-  it("basic plan cannot downgrade; already-discounted price gets no discount", () => {
+  it("cheapest plan cannot downgrade; already-discounted price gets no discount", () => {
     const d = decidePolicy({ ...base, planKey: "basic", currentPrice: 12 });
-    expect(ids(d)).not.toContain("downgrade_basic");
+    expect(ids(d).some((id) => id.startsWith("downgrade"))).toBe(false);
     expect(ids(d)).not.toContain("discount_20");
     expect(d.blocked.find((b) => b.id === "discount_20")?.rule).toMatch(/already discounted/);
-  });
-
-  it("refund rules: no charge, too old, or already refunded", () => {
-    expect(ids(decidePolicy({ ...base, lastCharge: null }))).not.toContain("refund_full");
-    expect(
-      ids(decidePolicy({ ...base, lastCharge: { amount: 29, ageDays: 200, captureId: "x" } })),
-    ).not.toContain("refund_half");
-    expect(ids(decidePolicy({ ...base, refundsLast365: 1 }))).not.toContain("refund_full");
+    expect(d.blocked.find((b) => b.id === "downgrade")?.rule).toMatch(/cheapest plan/);
+    expect(cheaperPlans("premium").map((p) => p.key)).toEqual(["basic"]);
+    expect(cheaperPlans("basic")).toEqual([]);
   });
 
   it("non-ACTIVE subscriptions only cancel", () => {
     expect(ids(decidePolicy({ ...base, status: "SUSPENDED" }))).toEqual(["cancel"]);
   });
 
-  it("revenue model: kept minus cost over a 3-cycle horizon", () => {
+  it("revenue model: kept minus cost over the horizon", () => {
     const d = decidePolicy(base);
     const discount = allowedRemedy(d, "discount_20")!;
     expect(discount.revenueKept).toBe(69.6); // 23.20 × 3
@@ -89,7 +104,12 @@ describe("policy engine", () => {
     expect(pause.offerCost).toBe(29);
     const refund = allowedRemedy(d, "refund_full")!;
     expect(netSaved(refund)).toBe(58); // 87 − 29
+    const refundCancel = allowedRemedy(d, "refund_full_cancel")!;
+    expect(refundCancel.revenueKept).toBe(0);
+    expect(netSaved(refundCancel)).toBe(-29);
     expect(netSaved(allowedRemedy(d, "cancel")!)).toBe(0);
+    expect(isExit(refundCancel)).toBe(true);
+    expect(isExit(refund)).toBe(false);
   });
 
   it("rejects ids outside the allowed list", () => {
@@ -98,10 +118,80 @@ describe("policy engine", () => {
   });
 });
 
+describe("refund robustness", () => {
+  it("no charge yet: no refund, with the reason stated", () => {
+    const d = decidePolicy({ ...base, lastCharge: null, totalPaid: 0 });
+    expect(ids(d).some((id) => id.startsWith("refund"))).toBe(false);
+    expect(d.blocked.find((b) => b.id === "refund_full")?.rule).toMatch(/no completed charge/);
+  });
+
+  it("charge older than PayPal's window: blocked", () => {
+    const d = decidePolicy({
+      ...base,
+      lastCharge: { amount: 29, ageDays: RULES.refund.maxAgeDays + 1, captureId: "x", refunded: 0 },
+    });
+    expect(ids(d).some((id) => id.startsWith("refund"))).toBe(false);
+    expect(d.blocked.find((b) => b.id === "refund_half")?.rule).toMatch(/180-day/);
+  });
+
+  it("a refund in the last year (PayPal's or ours) blocks another", () => {
+    expect(ids(decidePolicy({ ...base, refundsLast365: 1 }))).not.toContain("refund_full");
+  });
+
+  it("fully refunded capture: nothing left to refund", () => {
+    const d = decidePolicy({
+      ...base,
+      lastCharge: { amount: 29, ageDays: 3, captureId: "x", refunded: 29 },
+    });
+    expect(ids(d).some((id) => id.startsWith("refund"))).toBe(false);
+    expect(d.blocked.find((b) => b.id === "refund_full")?.rule).toMatch(
+      /\$0\.00 .* still refundable/,
+    );
+  });
+
+  it("partially refunded capture: only the remainder, and the label says so", () => {
+    const d = decidePolicy({
+      ...base,
+      lastCharge: { amount: 29, ageDays: 3, captureId: "x", refunded: 10 },
+    });
+    const r = allowedRemedy(d, "refund_full")!;
+    expect(r.params.refundAmount).toBe(19);
+    expect(r.label).toMatch(/what's left/);
+  });
+
+  it("partial window applies the ratio to what is left and rounds to cents", () => {
+    const d = decidePolicy({
+      ...base,
+      lastCharge: { amount: 19.99, ageDays: 40, captureId: "x", refunded: 5 },
+    });
+    expect(allowedRemedy(d, "refund_half")?.params.refundAmount).toBe(7.5); // (19.99 − 5) / 2 = 7.495
+  });
+
+  it("tiny remainder is not worth a transaction", () => {
+    const d = decidePolicy({
+      ...base,
+      lastCharge: { amount: 29, ageDays: 3, captureId: "x", refunded: 28.5 },
+    });
+    expect(ids(d).some((id) => id.startsWith("refund"))).toBe(false);
+  });
+
+  it("works in another currency and at other price points", () => {
+    const d = decidePolicy({
+      ...base,
+      currency: "EUR",
+      currentPrice: 99,
+      lastCharge: { amount: 99, ageDays: 2, captureId: "x", refunded: 0 },
+    });
+    expect(allowedRemedy(d, "refund_full")?.description).toContain("€99.00");
+    expect(allowedRemedy(d, "discount_20")?.params.newPrice).toBe(23.2); // list price of the plan, not the live price
+    expect(money(5, "CHF")).toBe("5.00 CHF");
+  });
+});
+
 describe("recovery policy (failed payment)", () => {
   const recovery: PolicyInput = { ...base, kind: "recovery", status: "SUSPENDED" };
 
-  it("suspended after a failed payment: resume, cheaper price, downgrade, cancel — no pause, no refund", () => {
+  it("suspended after a failed payment: cheaper price, downgrade, resume, cancel — no pause, no refund", () => {
     const d = decidePolicy(recovery);
     expect(d.offerEligible).toBe(true);
     expect(ids(d)).toEqual(["discount_20", "downgrade_basic", "resume", "cancel"]);
@@ -120,5 +210,33 @@ describe("recovery policy (failed payment)", () => {
 
   it("a cancel attempt on a suspended subscription still only cancels", () => {
     expect(ids(decidePolicy({ ...base, status: "SUSPENDED" }))).toEqual(["cancel"]);
+  });
+});
+
+describe("win-back reminders", () => {
+  it("price: a discounted check-in in six months", () => {
+    const w = decideWinback("too_expensive")!;
+    expect(w.kind).toBe("price_check_in");
+    expect(w.dueInDays).toBe(180);
+    expect(w.offer).toEqual({ pct: 0.3, cycles: 3 });
+  });
+
+  it("missing something: a what's-new note in a month, no discount", () => {
+    const w = decideWinback("missing_content")!;
+    expect(w.kind).toBe("feature_update");
+    expect(w.offer).toBeNull();
+  });
+
+  it("bad experience: no follow-up", () => {
+    expect(decideWinback("bad_experience")).toBeNull();
+  });
+
+  it("everyone else, including a one-step cancel with no reason: a yearly check-in with a first-cycle deal", () => {
+    for (const r of ["not_using", "switching", "other", null] as const) {
+      const w = decideWinback(r)!;
+      expect(w.kind).toBe("annual_check_in");
+      expect(w.dueInDays).toBe(365);
+      expect(w.offer).toEqual({ pct: 0.5, cycles: 1 });
+    }
   });
 });

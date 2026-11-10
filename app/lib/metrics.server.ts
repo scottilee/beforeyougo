@@ -240,7 +240,11 @@ export type DomainAction =
   | "retention_start"
   | "retention_remedy"
   | "retention_cancel"
-  | "webhook_receive";
+  | "webhook_receive"
+  // Win-back reminders: scheduled (opt-in), sent, redeemed on a new subscription.
+  | "winback_schedule"
+  | "winback_send"
+  | "winback_redeem";
 
 export type DomainOutcome = "success" | "validation_error" | "error" | "blocked";
 

@@ -24,12 +24,18 @@ import { logger } from "~/lib/logger.server";
 import { recordDomainAction } from "~/lib/metrics.server";
 import { PLANS, planKeyForPaypalId } from "./plans";
 import {
+  RULES,
   allowedRemedy,
   decidePolicy,
+  decideWinback,
+  isExit,
+  money,
   netSaved,
+  type CancelReason,
   type PolicyDecision,
   type PolicyInput,
   type Remedy,
+  type WinbackPlan,
 } from "./policy";
 import {
   completeSession,
@@ -37,12 +43,15 @@ import {
   getSubscriptionForUser,
   ledgerCounts,
   markOfferAccepted,
+  ourRefundsForCapture,
   updateSubscriptionStatus,
   type SessionRow,
   type SubscriptionRow,
 } from "./queries.server";
 
 const DAY = 24 * 3600 * 1000;
+/** Used only when a subscription has no charge yet to read the currency from. */
+const DEFAULT_CURRENCY = process.env.PAYPAL_CURRENCY || "USD";
 const daysBetween = (a: Date, b: Date) =>
   Math.max(0, Math.floor((b.getTime() - a.getTime()) / DAY));
 
@@ -78,31 +87,40 @@ async function buildInput(
   const planKey = planKeyForPaypalId(paypal.plan_id) ?? row.plan_key;
   const price = await currentPrice(paypal, PLANS[planKey].price);
   const now = new Date();
-  const completed = transactions
-    .filter((t) => t.status === "COMPLETED" || t.status === "PARTIALLY_REFUNDED")
+  // Every successful charge, newest first. PayPal keeps a refunded capture in the
+  // list with status REFUNDED / PARTIALLY_REFUNDED and its ORIGINAL gross amount.
+  const charges = transactions
+    .filter((t) => ["COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(t.status))
     .sort((a, b) => b.time.localeCompare(a.time));
-  const last = completed[0];
-  const totalPaid = completed.reduce(
-    (s, t) => s + Number(t.amount_with_breakdown?.gross_amount?.value ?? 0),
-    0,
-  );
+  const last = charges[0];
+  const gross = (t: PayPalTransaction) => Number(t.amount_with_breakdown?.gross_amount?.value ?? 0);
+  const totalPaid = charges.reduce((s, t) => s + gross(t), 0);
   const refundsLast365 = transactions.filter(
     (t) =>
       (t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED") &&
-      daysBetween(new Date(t.time), now) <= 365,
+      daysBetween(new Date(t.time), now) <= RULES.refund.cooldownDays,
   ).length;
+  // How much of the last charge is already gone: all of it when PayPal says
+  // REFUNDED; for a partial refund, what our own sessions refunded from that
+  // capture (PayPal's list does not carry the refunded amount).
+  let refunded = 0;
+  if (last?.status === "REFUNDED") refunded = gross(last);
+  else if (last?.status === "PARTIALLY_REFUNDED") refunded = await ourRefundsForCapture(last.id);
+  const currency = last?.amount_with_breakdown?.gross_amount?.currency_code ?? DEFAULT_CURRENCY;
   const ledger = await ledgerCounts(row.user_id);
   const input: PolicyInput = {
     planKey,
     currentPrice: price,
+    currency,
     status: paypal.status,
     tenureDays: daysBetween(new Date(paypal.start_time), now),
     totalPaid: Math.round(totalPaid * 100) / 100,
     lastCharge: last
       ? {
-          amount: Number(last.amount_with_breakdown?.gross_amount?.value ?? 0),
+          amount: gross(last),
           ageDays: daysBetween(new Date(last.time), now),
           captureId: last.id,
+          refunded,
         }
       : null,
     refundsLast365,
@@ -151,6 +169,9 @@ export interface Outcome {
   pauseUntil: string | null;
   refund: { id: string; amount: number } | null;
   paypalId: string;
+  currency: string;
+  /** For exits: the win-back reminder the subscriber may opt into (null = none offered). */
+  winback: WinbackPlan | null;
 }
 
 /**
@@ -173,6 +194,7 @@ export async function executeRemedy(
   let refund: Outcome["refund"] = null;
   // Live status first: after a failed payment PayPal has usually SUSPENDED the
   // subscription, and a price change then also needs a reactivation to bill again.
+  const cur = session.policy.input.currency ?? DEFAULT_CURRENCY;
   const before = await getSubscription(ppId);
   const suspended = before.status === "SUSPENDED";
 
@@ -194,22 +216,30 @@ export async function executeRemedy(
     case "discount":
     case "downgrade": {
       const newPrice = remedy.params.newPrice!;
-      await patchPrice(ppId, newPrice);
+      await patchPrice(ppId, newPrice, cur);
       // A recovery price change only helps if billing runs again.
       if (suspended && session.kind === "recovery") await activateSubscription(ppId, note);
+      const target = remedy.params.targetPlan ? PLANS[remedy.params.targetPlan].name : null;
       summary =
         remedy.kind === "discount"
-          ? `Price changed to $${newPrice.toFixed(2)}/month for the next ${remedy.params.discountCycles} billing cycles.`
-          : `Switched to ${PLANS.basic.name} pricing: $${newPrice.toFixed(2)}/month from the next billing date.`;
+          ? `Price changed to ${money(newPrice, cur)} per cycle for the next ${remedy.params.discountCycles} billing cycles.`
+          : `Switched to ${target ?? "the cheaper plan"}: ${money(newPrice, cur)} per cycle from the next billing date.`;
       if (suspended && session.kind === "recovery") summary += " Billing is active again.";
       break;
     }
-    case "refund": {
+    case "refund":
+    case "refund_cancel": {
       const amount = remedy.params.refundAmount!;
       const captureId = remedy.params.captureId!;
-      const r = await refundCapture(captureId, amount, note);
+      const r = await refundCapture(captureId, amount, note, cur);
       refund = { id: r.id, amount };
-      summary = `Refund of $${amount.toFixed(2)} issued (PayPal refund ${r.id}, ${r.status}). Subscription unchanged.`;
+      summary = `Refund of ${money(amount, cur)} issued (PayPal refund ${r.id}, ${r.status}).`;
+      if (remedy.kind === "refund_cancel") {
+        await cancelSubscription(ppId, session.reason ? `subscriber: ${session.reason}` : note);
+        summary += " Subscription cancelled; nothing else will be charged.";
+      } else {
+        summary += " Subscription unchanged.";
+      }
       break;
     }
     case "cancel": {
@@ -229,6 +259,7 @@ export async function executeRemedy(
     discount: Math.abs(after.price - (remedy.params.newPrice ?? -1)) < 0.005,
     downgrade: Math.abs(after.price - (remedy.params.newPrice ?? -1)) < 0.005,
     refund: after.status === "ACTIVE",
+    refund_cancel: after.status === "CANCELLED",
     resume: after.status === "ACTIVE",
     cancel: after.status === "CANCELLED",
   };
@@ -239,9 +270,9 @@ export async function executeRemedy(
   await updateSubscriptionStatus(row.id, paypal.status, pauseUntil);
   const saved = netSaved(remedy);
   await completeSession({ id: session.id, remedy, paypalAfter: after, netSaved: saved });
-  if (remedy.kind !== "cancel") await markOfferAccepted(session.id, remedy.id);
+  if (!isExit(remedy)) await markOfferAccepted(session.id, remedy.id);
   recordDomainAction(
-    remedy.kind === "cancel" ? "retention_cancel" : "retention_remedy",
+    isExit(remedy) ? "retention_cancel" : "retention_remedy",
     ok ? "success" : "error",
   );
 
@@ -254,6 +285,8 @@ export async function executeRemedy(
     pauseUntil: pauseUntil ? pauseUntil.toISOString() : null,
     refund,
     paypalId: ppId,
+    currency: cur,
+    winback: isExit(remedy) ? decideWinback((session.reason as CancelReason | null) ?? null) : null,
   };
   return {
     ok,

@@ -13,7 +13,8 @@ import { KettleIcon } from "~/components/BrandMark";
 import { requireProfile } from "~/auth/auth";
 import { agentConfigured, runAgentTurn, visibleTranscript } from "~/lib/retention/agent.server";
 import { MERCHANT, PLANS } from "~/lib/retention/plans";
-import type { PolicyDecision } from "~/lib/retention/policy";
+import { money, type PolicyDecision } from "~/lib/retention/policy";
+import { scheduleWinback } from "~/lib/retention/winback.server";
 import {
   abandonOpenSessions,
   createSession,
@@ -115,7 +116,22 @@ export async function action({ request }: ActionFunctionArgs) {
   const sessionId = String(form.get("session") ?? "");
   const intent = String(form.get("intent") ?? "message");
   const session = await getSession(sessionId, userId);
-  if (!session || session.status !== "open")
+  if (!session) return data({ error: "This conversation has ended." }, { status: 400 });
+
+  // Opt-in to the win-back reminder, after the exit has already executed.
+  if (intent === "reminder") {
+    const row = await scheduleWinback(session);
+    if (!row) return data({ error: "No reminder is available for this session." }, { status: 400 });
+    return data({
+      texts: [] as string[],
+      done: true,
+      outcome: null,
+      error: null,
+      reminder: { dueAt: row.due_at, kind: row.kind },
+    });
+  }
+
+  if (session.status !== "open")
     return data({ error: "This conversation has ended." }, { status: 400 });
   const state = await loadSubscriberState(userId);
   if (!state) return redirect("/pricing");
@@ -265,7 +281,7 @@ export default function Cancel() {
               </Bubble>
             ))}
             {busy && <Bubble from="assistant">…</Bubble>}
-            {outcome && <DoneCard outcome={outcome} />}
+            {outcome && <DoneCard outcome={outcome} sessionId={sessionId} />}
             <div ref={bottom} />
           </div>
 
@@ -295,7 +311,7 @@ export default function Cancel() {
             {done ? (
               <>
                 <span className="text-sm text-muted-foreground">
-                  {outcome?.remedyId === "cancel"
+                  {outcome && /cancel$/.test(outcome.remedyId)
                     ? "Your subscription is cancelled."
                     : "A confirmation is on its way to your email."}
                 </span>
@@ -370,15 +386,48 @@ function Bubble({ from, children }: { from: "user" | "assistant"; children: Reac
 }
 
 /** The "Done. Here's where things stand." card, from PayPal's post-change state. */
-function DoneCard({ outcome }: { outcome: Outcome }) {
+/**
+ * After an exit: one opt-in for the policy's win-back reminder. Posts the
+ * `reminder` intent; the server fixes the date and offer, the subscriber only
+ * says yes. Declining is doing nothing.
+ */
+function WinbackOptIn({ sessionId, prompt }: { sessionId: string; prompt: string }) {
+  const fetcher = useFetcher<{ reminder?: { dueAt: string } }>();
+  const scheduled = fetcher.data?.reminder;
+  return (
+    <div className="border-t border-dashed border-border pt-3 text-[15px]">
+      {scheduled ? (
+        <p className="text-muted-foreground">
+          Noted. One email on {fmtDate(scheduled.dueAt)}, and nothing else.
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span>{prompt}</span>
+          <fetcher.Form method="post">
+            <input type="hidden" name="intent" value="reminder" />
+            <input type="hidden" name="session" value={sessionId} />
+            <Button type="submit" variant="outline" size="sm" disabled={fetcher.state !== "idle"}>
+              Yes, remind me
+            </Button>
+          </fetcher.Form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DoneCard({ outcome, sessionId }: { outcome: Outcome; sessionId: string }) {
   const rows: [string, string][] = [];
   if (outcome.refund)
-    rows.push(["Refund", `$${outcome.refund.amount.toFixed(2)} to your PayPal · 3–5 days`]);
+    rows.push([
+      "Refund",
+      `${money(outcome.refund.amount, outcome.currency)} to your PayPal · 3–5 days`,
+    ]);
   rows.push(["Subscription", humanStatus(outcome)]);
   rows.push([
     "Next charge",
     outcome.status === "ACTIVE" && outcome.nextBilling
-      ? `$${outcome.price.toFixed(2)} on ${fmtDate(outcome.nextBilling)}`
+      ? `${money(outcome.price, outcome.currency)} on ${fmtDate(outcome.nextBilling)}`
       : outcome.status === "SUSPENDED" && outcome.pauseUntil
         ? `Resumes ${fmtDate(outcome.pauseUntil)}`
         : "None",
@@ -403,6 +452,7 @@ function DoneCard({ outcome }: { outcome: Outcome }) {
         {outcome.refund ? `PayPal refund ${outcome.refund.id} · ` : ""}subscription{" "}
         {outcome.paypalId} → {outcome.status}
       </div>
+      {outcome.winback && <WinbackOptIn sessionId={sessionId} prompt={outcome.winback.prompt} />}
     </div>
   );
 }
@@ -415,12 +465,12 @@ function humanStatus(o: Outcome): string {
     case "pause_2":
       return `Paused · resumes ${fmtDate(o.pauseUntil)}`;
     case "resume":
-      return `Active again · $${o.price.toFixed(2)}/mo`;
+      return `Active again · ${money(o.price, o.currency)} per cycle`;
     case "downgrade_basic":
-      return `${PLANS.basic.name} · $${o.price.toFixed(2)}/mo`;
+      return `${PLANS.basic.name} · ${money(o.price, o.currency)} per cycle`;
     case "discount_20":
     case "discount_30":
-      return `Same plan · now $${o.price.toFixed(2)}/mo`;
+      return `Same plan · now ${money(o.price, o.currency)} per cycle`;
     default:
       return `${o.remedyLabel} · ${o.status}`;
   }

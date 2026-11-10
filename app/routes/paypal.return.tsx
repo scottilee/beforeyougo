@@ -8,6 +8,7 @@ import { getSubscription } from "~/lib/paypal.server";
 import { planKeyForPaypalId } from "~/lib/retention/plans";
 import { upsertSubscription } from "~/lib/retention/queries.server";
 import { logger } from "~/lib/logger.server";
+import { claimableWinback, redeemWinback } from "~/lib/retention/winback.server";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const userId = await requireAuth(request);
@@ -21,5 +22,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const planKey = planKeyForPaypalId(sub.plan_id);
   if (!planKey) return redirect("/pricing?error=plan");
   await upsertSubscription(userId, sub.id, planKey, sub.status);
-  return redirect("/home?welcome=1");
+
+  // A win-back rejoin: apply the reminder's fixed offer to this new subscription
+  // (a real PayPal price override), then clear the cookie.
+  const cookie = request.headers.get("cookie") ?? "";
+  const offerId = /(?:^|;\s*)winback_offer=([0-9a-f-]{36})/.exec(cookie)?.[1] ?? null;
+  const reminder = await claimableWinback(offerId, userId);
+  let applied: { newPrice: number; cycles: number } | null = null;
+  if (reminder && (sub.status === "ACTIVE" || sub.status === "APPROVED")) {
+    applied = await redeemWinback(reminder, sub, planKey).catch((e) => {
+      logger.error("win-back redemption failed", { reminder: reminder.id, error: e });
+      return null;
+    });
+  }
+  return redirect(applied ? "/home?welcome=1&offer=1" : "/home?welcome=1", {
+    headers: offerId
+      ? { "Set-Cookie": "winback_offer=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" }
+      : undefined,
+  });
 }

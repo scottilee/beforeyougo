@@ -49,6 +49,12 @@ export const PLANS: Record<PlanKey, Plan> = {
 export const MERCHANT = {
   name: "Kettle & Crumb",
   tagline: "Fresh coffee every month. Nothing sneaky after.",
+  /** Product-specific examples for the generic cancel reasons (prompt + UI). */
+  reasonHints: {
+    not_using: "bags piling up",
+    missing_content: "roast, variety or grind",
+    bad_experience: "a bad bag, shipping or billing",
+  } as Partial<Record<string, string>>,
   description:
     "Small-batch beans, roasted the week they ship, from a different farm each month. Billing goes through PayPal, and leaving is a button that works.",
   roast: {

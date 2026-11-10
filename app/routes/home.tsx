@@ -22,18 +22,26 @@ import {
   snapshot,
 } from "~/lib/retention/subscriber.server";
 import { recordDomainAction } from "~/lib/metrics.server";
+import { offerWinback, scheduleWinback } from "~/lib/retention/winback.server";
+import { getSession } from "~/lib/retention/queries.server";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const { userId, name } = await requireProfile(request);
   if (!paypalConfigured())
-    return data({ name, configured: false as const, state: null, recovery: null });
+    return data({ name, configured: false as const, state: null, recovery: null, winback: null });
   await resumeDuePauses().catch(() => 0);
   const state = await loadSubscriberState(userId);
   const recovery = state ? await getOpenSession(userId, "recovery") : null;
+  // After a one-step cancel: the win-back reminder this subscriber may opt into.
+  const url = new URL(request.url);
+  const exitSession = url.searchParams.get("session");
+  const exit = exitSession ? await getSession(exitSession, userId) : null;
+  const winback = exit ? offerWinback(exit) : null;
   return data({
     name,
     configured: true as const,
     recovery: recovery ? { id: recovery.id, startedAt: recovery.started_at } : null,
+    winback: winback && exit ? { prompt: winback.prompt, sessionId: exit.id } : null,
     state: state && {
       plan: PLANS[state.input.planKey],
       price: state.price,
@@ -68,7 +76,13 @@ export async function action({ request }: ActionFunctionArgs) {
     });
     recordDomainAction("retention_start", "success");
     await executeRemedy(session, state.row, "cancel");
-    return redirect("/home?cancelled=1");
+    return redirect(`/home?cancelled=1&session=${session.id}`);
+  }
+  if (intent === "reminder") {
+    // Opt-in to the win-back reminder after a one-step cancel.
+    const session = await getSession(String(form.get("session") ?? ""), userId);
+    if (session) await scheduleWinback(session);
+    return redirect("/home?cancelled=1&reminded=1");
   }
   if (intent === "resume") {
     await activateSubscription(state.row.paypal_subscription_id, "subscriber resumed");
@@ -93,11 +107,12 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 export default function Home() {
-  const { name, configured, state, recovery } = useLoaderData<typeof loader>();
+  const { name, configured, state, recovery, winback } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
   const nav = useNavigation();
   const busy = nav.state !== "idle";
   const justCancelled = params.get("cancelled") === "1";
+  const reminded = params.get("reminded") === "1";
   const welcome = params.get("welcome") === "1";
 
   return (
@@ -137,9 +152,22 @@ export default function Home() {
             </p>
           )}
           {justCancelled && (
-            <p className="rounded-[18px] bg-card p-4 text-ink-soft">
-              Your subscription is cancelled. Nothing else ships or is charged.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-card p-4 text-ink-soft">
+              <span>
+                Your subscription is cancelled. Nothing else ships or is charged.
+                {reminded && " We'll send one email on the date we agreed, and nothing else."}
+              </span>
+              {winback && !reminded && (
+                <Form method="post" className="flex flex-wrap items-center gap-3">
+                  <input type="hidden" name="intent" value="reminder" />
+                  <input type="hidden" name="session" value={winback.sessionId} />
+                  <span className="text-foreground">{winback.prompt}</span>
+                  <Button type="submit" variant="outline" size="sm" disabled={busy}>
+                    Yes, remind me
+                  </Button>
+                </Form>
+              )}
+            </div>
           )}
           {recovery && (
             <div className="flex flex-wrap items-center gap-4 rounded-[18px] border-[1.5px] border-destructive/60 bg-card p-5">

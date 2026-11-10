@@ -374,3 +374,98 @@ export async function getSentEmail(id: string): Promise<SentEmailRow | null> {
   const r = await pool.query<SentEmailRow>(`SELECT * FROM sent_email WHERE id = $1`, [id]);
   return r.rows[0] ?? null;
 }
+
+/** Amount our own completed refund remedies already took from a PayPal capture. */
+export async function ourRefundsForCapture(captureId: string): Promise<number> {
+  const r = await pool.query<{ sum: string | null }>(
+    `SELECT sum((remedy_params->>'refundAmount')::numeric) AS sum
+     FROM retention_session
+     WHERE status = 'completed' AND remedy LIKE 'refund%' AND remedy_params->>'captureId' = $1`,
+    [captureId],
+  );
+  return Number(r.rows[0]?.sum ?? 0);
+}
+
+// --- Win-back reminders ----------------------------------------------------------------
+
+export interface WinbackRow {
+  id: string;
+  user_id: string;
+  subscription_id: string | null;
+  session_id: string | null;
+  reason: string | null;
+  kind: "price_check_in" | "feature_update" | "annual_check_in";
+  offer: { pct: number; cycles: number } | null;
+  due_at: Date;
+  status: "scheduled" | "sent" | "redeemed" | "cancelled";
+  sent_at: Date | null;
+  redeemed_at: Date | null;
+  created_at: Date;
+}
+
+export async function createWinback(opts: {
+  userId: string;
+  subscriptionId: string | null;
+  sessionId: string | null;
+  reason: string | null;
+  kind: WinbackRow["kind"];
+  offer: WinbackRow["offer"];
+  dueAt: Date;
+}): Promise<WinbackRow> {
+  const r = await pool.query<WinbackRow>(
+    `INSERT INTO winback_reminder (user_id, subscription_id, session_id, reason, kind, offer, due_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [
+      opts.userId,
+      opts.subscriptionId,
+      opts.sessionId,
+      opts.reason,
+      opts.kind,
+      opts.offer ? JSON.stringify(opts.offer) : null,
+      opts.dueAt,
+    ],
+  );
+  return r.rows[0];
+}
+
+export async function getWinbackForSession(sessionId: string): Promise<WinbackRow | null> {
+  const r = await pool.query<WinbackRow>(`SELECT * FROM winback_reminder WHERE session_id = $1`, [
+    sessionId,
+  ]);
+  return r.rows[0] ?? null;
+}
+
+export async function getWinback(id: string): Promise<WinbackRow | null> {
+  const r = await pool.query<WinbackRow>(`SELECT * FROM winback_reminder WHERE id = $1`, [id]);
+  return r.rows[0] ?? null;
+}
+
+export async function dueWinbacks(): Promise<WinbackRow[]> {
+  const r = await pool.query<WinbackRow>(
+    `SELECT * FROM winback_reminder WHERE status = 'scheduled' AND due_at <= now() ORDER BY due_at`,
+  );
+  return r.rows;
+}
+
+export async function markWinback(id: string, status: WinbackRow["status"]): Promise<void> {
+  const col = status === "sent" ? "sent_at" : status === "redeemed" ? "redeemed_at" : null;
+  await pool.query(
+    `UPDATE winback_reminder SET status = $2${col ? `, ${col} = now()` : ""} WHERE id = $1`,
+    [id, status],
+  );
+}
+
+export interface WinbackDashboardRow extends WinbackRow {
+  subscriber: string;
+  email: string;
+}
+
+export async function listWinbacks(limit = 200): Promise<WinbackDashboardRow[]> {
+  const r = await pool.query<WinbackDashboardRow>(
+    `SELECT w.*, u.name AS subscriber, u.email
+     FROM winback_reminder w JOIN "user" u ON u.id = w.user_id
+     ORDER BY w.due_at ASC LIMIT $1`,
+    [limit],
+  );
+  return r.rows;
+}

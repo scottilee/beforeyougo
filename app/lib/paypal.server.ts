@@ -110,7 +110,7 @@ export interface PayPalTransaction {
   id: string;
   status: "COMPLETED" | "REFUNDED" | "PARTIALLY_REFUNDED" | "PENDING" | "DECLINED" | string;
   time: string;
-  amount_with_breakdown?: { gross_amount?: { value: string } };
+  amount_with_breakdown?: { gross_amount?: { value: string; currency_code?: string } };
 }
 
 // --- Reads -----------------------------------------------------------------

@@ -94,7 +94,10 @@ function systemPrompt(decision: PolicyDecision, kind: SessionRow["kind"]): strin
     .join("\n");
   const blocked = decision.blocked.map((b) => `- ${b.id}: ${b.rule}`).join("\n") || "- none";
   const reasons = Object.entries(CANCEL_REASONS)
-    .map(([k, v]) => `- ${k}: ${v}`)
+    .map(([k, v]) => {
+      const hint = MERCHANT.reasonHints[k as CancelReason];
+      return `- ${k}: ${v}${hint ? ` (e.g. ${hint})` : ""}`;
+    })
     .join("\n");
   const situation =
     kind === "recovery"
@@ -123,7 +126,7 @@ ${reasons}
 
 Rules:
 1. First message: one short, warm sentence asking what prompted this. No offers yet.
-2. Once you understand the reason, call set_reason, then call present_offer with the single best-fitting allowed remedy and explain it in plain words using the returned terms. Present at most ONE remedy. If none fits, offer to cancel.
+2. Once you understand the reason, call set_reason, then call present_offer with the single best-fitting allowed remedy and explain it in plain words using the returned terms. Present at most ONE remedy. If none fits, offer to cancel. A "…_cancel" remedy (refund then cancel) is an exit, not a retention offer: present it when the subscriber clearly wants out AND has had a bad experience; if you presented the keep-the-subscription refund and they say they still want to leave, execute the matching "…_cancel" id instead.
 3. If they accept, call execute_remedy with that id. If they decline or ask to cancel, call execute_remedy with "cancel". Never execute without clear agreement.
 4. After execute_remedy, relay the tool result as the confirmation in one or two sentences. Then stop.
 5. Keep every message under 60 words. Plain text, no markdown headings, no bullet lists.
@@ -250,7 +253,11 @@ export async function runAgentTurn(opts: {
           content = `Offer terms (describe exactly these): ${remedy.label}. ${remedy.description}`;
         } else if (block.name === "execute_remedy") {
           const id = String(input.remedy_id);
-          if (id !== "cancel" && !presentedIds.has(id)) {
+          // Plain cancel never needs a presentation. A refund-and-cancel is fine if
+          // either it or its keep-the-subscription twin was presented.
+          const presented =
+            id === "cancel" || presentedIds.has(id) || presentedIds.has(id.replace(/_cancel$/, ""));
+          if (!presented) {
             throw new Error(
               `"${id}" was never presented to the subscriber; present it first and get agreement, or cancel.`,
             );
