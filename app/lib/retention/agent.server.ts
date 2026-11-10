@@ -150,12 +150,20 @@ export interface AgentTurnResult {
  * Run one agent turn. `userText` is appended as a user message (null for the
  * opening turn, where the model speaks first).
  */
+export interface AgentStreamHooks {
+  /** A piece of assistant text as the model produces it. */
+  onText?: (delta: string) => void;
+  /** The current text bubble is complete; the next model call (after tools) starts a new one. */
+  onBreak?: () => void;
+}
+
 export async function runAgentTurn(opts: {
   session: SessionRow;
   state: SubscriberState;
   userText: string | null;
+  hooks?: AgentStreamHooks;
 }): Promise<AgentTurnResult> {
-  const { session, state } = opts;
+  const { session, state, hooks } = opts;
   const decision = session.policy;
   const messages: Anthropic.MessageParam[] = [...session.transcript];
   if (opts.userText !== null) messages.push({ role: "user", content: opts.userText });
@@ -185,7 +193,10 @@ export async function runAgentTurn(opts: {
   );
 
   for (let iteration = 0; iteration < 6; iteration += 1) {
-    const response = await anthropic.messages.create({
+    if (iteration > 0) hooks?.onBreak?.();
+    // Streamed so the chat can show words as they arrive; finalMessage() gives the
+    // complete message for the tool loop.
+    const stream = anthropic.messages.stream({
       model: MODEL,
       max_tokens: 1024,
       system: [
@@ -199,6 +210,8 @@ export async function runAgentTurn(opts: {
       tools: TOOLS,
       messages,
     });
+    if (hooks?.onText) stream.on("text", hooks.onText);
+    const response = await stream.finalMessage();
 
     // Replay full content blocks (thinking included) on later turns.
     messages.push({ role: "assistant", content: response.content });
@@ -279,7 +292,8 @@ export async function runAgentTurn(opts: {
     messages.push({ role: "user", content: results });
     if (executed) {
       // One more model turn so it can phrase the confirmation, then stop.
-      const final = await anthropic.messages.create({
+      hooks?.onBreak?.();
+      const finalStream = anthropic.messages.stream({
         model: MODEL,
         max_tokens: 512,
         system: [
@@ -294,6 +308,8 @@ export async function runAgentTurn(opts: {
         tool_choice: { type: "none" },
         messages,
       });
+      if (hooks?.onText) finalStream.on("text", hooks.onText);
+      const final = await finalStream.finalMessage();
       messages.push({ role: "assistant", content: final.content });
       for (const block of final.content)
         if (block.type === "text" && block.text.trim()) texts.push(block.text.trim());

@@ -38,6 +38,10 @@
   --chart-3: 217 22% 41%;
   --chart-4: 216 35% 72%;
   --chart-5: 4 76% 40%;
+  /* Data-viz categorical slots (validated: dataviz skill, light surface #fff). */
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
 }
 
 .dark {
@@ -70,6 +74,10 @@
   --chart-3: 216 35% 72%;
   --chart-4: 217 55% 40%;
   --chart-5: 4 70% 58%;
+  /* Dark steps of the same hues (validated against the navy card #12264A). */
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
 }
 
 /* Map the runtime CSS variables to Tailwind theme tokens (replaces the

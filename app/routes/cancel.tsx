@@ -100,13 +100,15 @@ export async function loader({ request }: LoaderFunctionArgs) {
   });
 }
 
-/** What the subscriber may see of the policy: the options and why some are off. */
+/**
+ * What the subscriber may see of the policy: only whether an offer is possible
+ * and, if not, why. The remedy list itself never reaches the browser — a
+ * subscriber who can read "refund" before stating a reason has a reason to invent.
+ */
 function publicPolicy(d: PolicyDecision) {
   return {
     offerEligible: d.offerEligible,
     blockers: d.eligibilityBlockers,
-    allowed: d.allowed.map((r) => ({ id: r.id, label: r.label, kind: r.kind })),
-    blocked: d.blocked.map((b) => ({ id: b.id, rule: b.rule })),
   };
 }
 
@@ -174,11 +176,13 @@ export default function Cancel() {
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const [messages, setMessages] = useState<Msg[]>(initial);
+  // The assistant bubble currently being streamed (null when idle).
+  const [streaming, setStreaming] = useState<string | null>(null);
   const [done, setDone] = useState(initiallyDone);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
-  const busy = fetcher.state !== "idle";
+  const busy = fetcher.state !== "idle" || streaming !== null;
 
   const lastData = useRef<unknown>(null);
   useEffect(() => {
@@ -194,14 +198,72 @@ export default function Cancel() {
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, busy, outcome]);
+  }, [messages.length, busy, outcome, streaming]);
 
-  const send = () => {
+  const send = async () => {
     const t = text.trim();
     if (!t || busy || done) return;
     setMessages((m) => [...m, { role: "user", text: t }]);
     setText("");
-    fetcher.submit({ intent: "message", session: sessionId, text: t }, { method: "post" });
+    // Stream the reply word by word; fall back to the plain action if the stream
+    // endpoint is unreachable.
+    const body = new FormData();
+    body.set("session", sessionId);
+    body.set("text", t);
+    setStreaming("");
+    let current = "";
+    const flush = () => {
+      const done = current.trim();
+      if (done) setMessages((m) => [...m, { role: "assistant", text: done }]);
+      current = "";
+      setStreaming("");
+    };
+    try {
+      const res = await fetch("/cancel/stream", { method: "post", body });
+      if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done: eof } = await reader.read();
+        if (eof) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const ev = JSON.parse(line) as {
+            type: string;
+            delta?: string;
+            message?: string;
+            done?: boolean;
+            outcome?: Outcome | null;
+          };
+          if (ev.type === "text") {
+            current += ev.delta ?? "";
+            setStreaming(current);
+          } else if (ev.type === "break") {
+            flush();
+          } else if (ev.type === "final") {
+            flush();
+            if (ev.outcome) setOutcome(ev.outcome);
+            if (ev.done) setDone(true);
+          } else if (ev.type === "error") {
+            flush();
+            setMessages((m) => [
+              ...m,
+              { role: "assistant", text: ev.message ?? "Something went wrong." },
+            ]);
+          }
+        }
+      }
+      flush();
+    } catch {
+      // Non-streaming fallback through the route action.
+      fetcher.submit({ intent: "message", session: sessionId, text: t }, { method: "post" });
+    } finally {
+      setStreaming(null);
+    }
   };
 
   const price = `$${account.price.toFixed(account.price % 1 ? 2 : 0)}`;
@@ -280,7 +342,8 @@ export default function Cancel() {
                 {m.text}
               </Bubble>
             ))}
-            {busy && <Bubble from="assistant">…</Bubble>}
+            {streaming !== null && <Bubble from="assistant">{streaming || "…"}</Bubble>}
+            {streaming === null && fetcher.state !== "idle" && <Bubble from="assistant">…</Bubble>}
             {outcome && <DoneCard outcome={outcome} sessionId={sessionId} />}
             <div ref={bottom} />
           </div>
@@ -321,27 +384,16 @@ export default function Cancel() {
               </>
             ) : (
               <>
+                {/* No remedy list here: naming a refund before the reason is given invites
+                    gaming. The full policy snapshot lives on the merchant's session page. */}
                 <details className="text-sm text-muted-foreground">
-                  <summary className="cursor-pointer">Why these options?</summary>
+                  <summary className="cursor-pointer">How this works</summary>
                   <div className="mt-2 space-y-1.5">
                     <p>
-                      A fixed policy decides what we can offer from your billing history. The
-                      assistant can only pick from this list and can&apos;t change the terms.
+                      A fixed policy, based on your billing history, decides what can be offered.
+                      The assistant picks from it and can&apos;t change the terms. You can cancel at
+                      any point.
                     </p>
-                    <ul>
-                      {policy.allowed.map((r) => (
-                        <li key={r.id}>· {r.label}</li>
-                      ))}
-                    </ul>
-                    {policy.blocked.length > 0 && (
-                      <ul className="text-xs">
-                        {policy.blocked.map((b) => (
-                          <li key={b.id}>
-                            <span className="font-mono">{b.id}</span>: {b.rule}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
                     {!policy.offerEligible && (
                       <p>No retention offer this time: {policy.blockers.join("; ")}.</p>
                     )}

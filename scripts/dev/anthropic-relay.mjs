@@ -41,8 +41,9 @@ http
         body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
       });
       // fetch() already decoded the body, so drop upstream's framing/encoding
-      // headers and send the plain bytes with a fresh length.
-      const out = Buffer.from(await upstream.arrayBuffer());
+      // headers. Streamed responses (SSE) are passed through chunk by chunk so
+      // the chat can show words as they arrive; everything else is sent whole
+      // with a fresh content-length.
       const outHeaders = {};
       for (const [k, v] of upstream.headers) {
         if (
@@ -57,12 +58,27 @@ http
           continue;
         outHeaders[k] = v;
       }
-      outHeaders["content-length"] = String(out.length);
-      res.writeHead(upstream.status, outHeaders);
-      res.end(out);
-      console.log(
-        `${new Date().toISOString()} ${req.method} ${req.url} -> ${upstream.status} (${out.length} bytes)`,
-      );
+      const streaming = (upstream.headers.get("content-type") ?? "").includes("text/event-stream");
+      if (streaming && upstream.body) {
+        res.writeHead(upstream.status, outHeaders);
+        let bytes = 0;
+        for await (const chunk of upstream.body) {
+          bytes += chunk.length;
+          res.write(chunk);
+        }
+        res.end();
+        console.log(
+          `${new Date().toISOString()} ${req.method} ${req.url} -> ${upstream.status} (streamed ${bytes} bytes)`,
+        );
+      } else {
+        const out = Buffer.from(await upstream.arrayBuffer());
+        outHeaders["content-length"] = String(out.length);
+        res.writeHead(upstream.status, outHeaders);
+        res.end(out);
+        console.log(
+          `${new Date().toISOString()} ${req.method} ${req.url} -> ${upstream.status} (${out.length} bytes)`,
+        );
+      }
     } catch (e) {
       res.writeHead(502).end(String(e));
       console.error("relay error", e);

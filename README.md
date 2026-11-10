@@ -47,3 +47,4 @@ npm run dev
 - noah@example.com, paused until December 10, with Resume on his account page
 - maya@example.com and leo@example.com, the two "cancel only" cases, untouched
 - admin@example.com, the merchant dashboard with Ava's and Noah's sessions and all the webhook deliveries
+- sam@example.com, norah@example.com, untouched
