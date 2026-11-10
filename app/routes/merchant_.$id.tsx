@@ -3,12 +3,13 @@
 // state before and after the remedy ran.
 import { data, type LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, MessageSquareText, Tag, Zap } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { requireMerchant } from "~/auth/auth";
-import { visibleTranscript } from "~/lib/retention/agent.server";
+import { agentTrace, visibleTranscript } from "~/lib/retention/agent.server";
+import { money as fmtMoney } from "~/lib/retention/policy";
 import { getSessionForDashboard } from "~/lib/retention/queries.server";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
@@ -37,11 +38,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     before: s.paypal_before,
     after: s.paypal_after,
     transcript: visibleTranscript(s.transcript),
+    trace: agentTrace(s.transcript),
   });
 }
 
 export default function MerchantSession() {
-  const { session, policy, before, after, transcript } = useLoaderData<typeof loader>();
+  const { session, policy, before, after, transcript, trace } = useLoaderData<typeof loader>();
   const money = (v: string | null) => (v === null ? "—" : `$${Number(v).toFixed(2)}`);
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 space-y-6">
@@ -72,6 +74,29 @@ export default function MerchantSession() {
               <Stat label="Remedy" value={session.remedy?.replaceAll("_", " ") ?? "—"} />
               <Stat label="Revenue kept" value={money(session.revenueKept)} />
               <Stat label="Net saved" value={money(session.netSaved)} strong />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Agent trace</CardTitle>
+              <CardDescription>
+                Every tool call the model made and what the code answered. The model can only name a
+                remedy id; amounts, dates and PayPal calls come from the policy and the executor.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {trace.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No tool calls: this session was a one-step cancel from the account page.
+                </p>
+              ) : (
+                <ol className="relative space-y-4 border-l border-border pl-6">
+                  {trace.map((t) => (
+                    <TraceItem key={t.n} step={t} />
+                  ))}
+                </ol>
+              )}
             </CardContent>
           </Card>
 
@@ -112,22 +137,30 @@ export default function MerchantSession() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
-              <dl className="grid grid-cols-2 gap-y-1">
-                <dt className="text-muted-foreground">Tenure</dt>
-                <dd>{policy.input.tenureDays} days</dd>
-                <dt className="text-muted-foreground">Total paid</dt>
-                <dd>${policy.input.totalPaid.toFixed(2)}</dd>
-                <dt className="text-muted-foreground">Price</dt>
-                <dd>
-                  ${policy.input.currentPrice.toFixed(2)}/mo ({policy.input.planKey})
-                </dd>
-                <dt className="text-muted-foreground">Offers (365d)</dt>
-                <dd>{policy.input.offersLast365}</dd>
-                <dt className="text-muted-foreground">Abandoned (90d)</dt>
-                <dd>{policy.input.abandonedLast90}</dd>
-                <dt className="text-muted-foreground">Refunds (365d)</dt>
-                <dd>{policy.input.refundsLast365}</dd>
-              </dl>
+              {policy.input && typeof policy.input.currentPrice === "number" ? (
+                <dl className="grid grid-cols-2 gap-y-1">
+                  <dt className="text-muted-foreground">Tenure</dt>
+                  <dd>{policy.input.tenureDays} days</dd>
+                  <dt className="text-muted-foreground">Total paid</dt>
+                  <dd>{fmtMoney(policy.input.totalPaid, policy.input.currency ?? "USD")}</dd>
+                  <dt className="text-muted-foreground">Price</dt>
+                  <dd>
+                    {fmtMoney(policy.input.currentPrice, policy.input.currency ?? "USD")} per cycle
+                    ({policy.input.planKey})
+                  </dd>
+                  <dt className="text-muted-foreground">Offers (365d)</dt>
+                  <dd>{policy.input.offersLast365}</dd>
+                  <dt className="text-muted-foreground">Abandoned (90d)</dt>
+                  <dd>{policy.input.abandonedLast90}</dd>
+                  <dt className="text-muted-foreground">Refunds (365d)</dt>
+                  <dd>{policy.input.refundsLast365}</dd>
+                </dl>
+              ) : (
+                <p className="text-muted-foreground">
+                  No snapshot: this row is seeded history (a past attempt recorded for the
+                  guardrails), not a live session.
+                </p>
+              )}
               <div>
                 <p className="font-medium">Allowed</p>
                 <ul className="mt-1 space-y-1">
@@ -179,6 +212,50 @@ export default function MerchantSession() {
         </div>
       </div>
     </div>
+  );
+}
+
+function TraceItem({ step }: { step: ReturnType<typeof agentTrace>[number] }) {
+  const id = String(step.input.remedy_id ?? step.input.reason ?? "");
+  const meta = step.blocked
+    ? {
+        icon: Ban,
+        tone: "bg-destructive text-destructive-foreground",
+        title: `Blocked: ${step.tool}`,
+      }
+    : step.tool === "set_reason"
+      ? { icon: Tag, tone: "bg-secondary text-secondary-foreground", title: "Reason recorded" }
+      : step.tool === "present_offer"
+        ? {
+            icon: MessageSquareText,
+            tone: "bg-secondary text-secondary-foreground",
+            title: "Offer presented",
+          }
+        : step.tool === "execute_remedy"
+          ? { icon: Zap, tone: "bg-brand text-brand-foreground", title: "Executed on PayPal" }
+          : {
+              icon: CheckCircle2,
+              tone: "bg-secondary text-secondary-foreground",
+              title: step.tool,
+            };
+  const Icon = meta.icon;
+  return (
+    <li className="relative">
+      <span
+        className={`absolute -left-[31px] top-0 inline-flex size-6 items-center justify-center rounded-full ${meta.tone}`}
+      >
+        <Icon className="size-3.5" />
+      </span>
+      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+        <span className="font-medium">{meta.title}</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          {step.tool}({id})
+        </span>
+      </div>
+      <p className={`mt-1 text-sm ${step.blocked ? "text-destructive" : "text-ink-soft"}`}>
+        {step.result}
+      </p>
+    </li>
   );
 }
 

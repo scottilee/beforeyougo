@@ -28,7 +28,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const cookie = request.headers.get("cookie") ?? "";
   const offerId = /(?:^|;\s*)winback_offer=([0-9a-f-]{36})/.exec(cookie)?.[1] ?? null;
   const reminder = await claimableWinback(offerId, userId);
-  let applied: { newPrice: number; cycles: number } | null = null;
+  let applied: Awaited<ReturnType<typeof redeemWinback>> = null;
   if (reminder && (sub.status === "ACTIVE" || sub.status === "APPROVED")) {
     applied = await redeemWinback(reminder, sub, planKey).catch((e) => {
       logger.error("win-back redemption failed", { reminder: reminder.id, error: e });

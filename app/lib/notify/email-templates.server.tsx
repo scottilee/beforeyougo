@@ -124,10 +124,15 @@ function EmailLayout({
   preview,
   heading,
   children,
+  brand = siteConfig.name,
+  footer = "If you didn\u2019t request this email, you can safely ignore it.",
 }: {
   preview: string;
   heading: string;
   children: React.ReactNode;
+  /** Wordmark: the app by default; the demo merchant for subscriber-facing mail. */
+  brand?: string;
+  footer?: string;
 }) {
   return (
     <Html lang="en">
@@ -140,13 +145,11 @@ function EmailLayout({
       <Preview>{preview}</Preview>
       <Body style={styles.body}>
         <Container style={styles.container}>
-          <Text style={styles.wordmark}>{siteConfig.name}</Text>
+          <Text style={styles.wordmark}>{brand}</Text>
           <Heading style={styles.heading}>{heading}</Heading>
           {children}
           <Hr style={styles.hr} />
-          <Text style={styles.footer}>
-            If you didn&rsquo;t request this email, you can safely ignore it.
-          </Text>
+          <Text style={styles.footer}>{footer}</Text>
         </Container>
       </Body>
     </Html>
@@ -230,5 +233,101 @@ export async function changeEmailEmail({ url }: { url: string }): Promise<Render
     subject: "Approve your email change",
     html,
     text: `Approve changing your account email using this link: ${url}`,
+  };
+}
+
+// --- Subscriber-facing mail for the retention agent (merchant-branded) ----------
+
+/** Failed payment: what happened, that nothing is lost, and the way into the recovery chat. */
+export async function recoveryEmail({
+  merchant,
+  name,
+  url,
+}: {
+  merchant: string;
+  name: string | null;
+  url: string;
+}): Promise<RenderedEmail> {
+  const hi = name ? `Hi ${name},` : "Hi,";
+  const html = await render(
+    <EmailLayout
+      brand={merchant}
+      preview={`Your ${merchant} payment didn\u2019t go through`}
+      heading="Your payment didn\u2019t go through"
+      footer="You received this because a payment on your subscription failed. No further emails will follow."
+    >
+      <Text style={styles.text}>{hi}</Text>
+      <Text style={styles.text}>
+        PayPal couldn&rsquo;t process your latest {merchant} payment. Nothing is lost yet: PayPal
+        retries automatically, and you can update your payment method in your PayPal account.
+      </Text>
+      <Text style={styles.text}>
+        If the timing is bad, our assistant can pause things or find a cheaper option. One click, no
+        forms.
+      </Text>
+      <ActionBlock url={url} label="Sort it out" />
+    </EmailLayout>,
+  );
+  return {
+    subject: `Your ${merchant} payment didn\u2019t go through`,
+    html,
+    text: `${hi}\n\nPayPal couldn\u2019t process your latest ${merchant} payment. Nothing is lost yet: PayPal retries automatically, and you can update your payment method in your PayPal account.\n\nIf the timing is bad, our assistant can pause things or find a cheaper option: ${url}\n\n\u2014 ${merchant}`,
+  };
+}
+
+/** The one win-back email a subscriber opted into when they left. */
+export async function winbackEmail({
+  merchant,
+  name,
+  kind,
+  offer,
+  note = null,
+  url,
+}: {
+  merchant: string;
+  name: string | null;
+  kind: "price_check_in" | "feature_update" | "annual_check_in";
+  /** Human sentence for the rejoin offer, or null for a plain check-in. */
+  offer: string | null;
+  /** Merchant's own line for a what's-new send, e.g. "Decaf is here." */
+  note?: string | null;
+  url: string;
+}): Promise<RenderedEmail> {
+  const hi = name ? `Hi ${name},` : "Hi,";
+  const copy = {
+    price_check_in: {
+      subject: `A better price to come back to ${merchant}`,
+      heading: "About that price",
+      body: `When you left ${merchant} you said the price was the problem, and you asked us to check back once. This is that one check-in.`,
+    },
+    feature_update: {
+      subject: `What\u2019s new at ${merchant} since you left`,
+      heading: "What\u2019s new",
+      body: `You asked for one note about what\u2019s new at ${merchant}. Here it is: have a look at the current plans and what they include.`,
+    },
+    annual_check_in: {
+      subject: `It\u2019s been a while \u2014 a small welcome back from ${merchant}`,
+      heading: "Hello again",
+      body: `It\u2019s been about a year since you left ${merchant}, and you asked us to say hello once. Hello.`,
+    },
+  }[kind];
+  const html = await render(
+    <EmailLayout
+      brand={merchant}
+      preview={copy.subject}
+      heading={copy.heading}
+      footer="This is the only reminder you asked for; we won\u2019t send another."
+    >
+      <Text style={styles.text}>{hi}</Text>
+      <Text style={styles.text}>{copy.body}</Text>
+      {note && <Text style={styles.text}>{note}</Text>}
+      {offer && <Text style={styles.text}>{offer}</Text>}
+      <ActionBlock url={url} label="See the plans" />
+    </EmailLayout>,
+  );
+  return {
+    subject: copy.subject,
+    html,
+    text: `${hi}\n\n${copy.body}${note ? `\n\n${note}` : ""}${offer ? `\n\n${offer}` : ""}\n\nPlans: ${url}\n\nThis is the only reminder you asked for; we won\u2019t send another.\n\n\u2014 ${merchant}`,
   };
 }

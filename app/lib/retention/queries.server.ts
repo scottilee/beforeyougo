@@ -469,3 +469,12 @@ export async function listWinbacks(limit = 200): Promise<WinbackDashboardRow[]> 
   );
   return r.rows;
 }
+
+/** Scheduled (not yet sent) reminders of one kind, for the merchant's early sends. */
+export async function scheduledWinbacks(kind: WinbackRow["kind"]): Promise<WinbackRow[]> {
+  const r = await pool.query<WinbackRow>(
+    `SELECT * FROM winback_reminder WHERE status = 'scheduled' AND kind = $1 ORDER BY created_at`,
+    [kind],
+  );
+  return r.rows;
+}

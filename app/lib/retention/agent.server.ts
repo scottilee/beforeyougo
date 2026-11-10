@@ -305,6 +305,54 @@ export async function runAgentTurn(opts: {
   return { texts, offered, executed, done: executed !== null, transcript: messages };
 }
 
+export interface TraceStep {
+  /** Position in the conversation (1-based). */
+  n: number;
+  tool: "set_reason" | "present_offer" | "execute_remedy" | string;
+  input: Record<string, unknown>;
+  /** The tool_result text the model saw. */
+  result: string;
+  /** True when the code refused the call (guardrail) and told the model why. */
+  blocked: boolean;
+}
+
+/**
+ * Every tool call the model made, paired with what the code answered. This is
+ * the audit trail of the fence: the merchant sees exactly which remedy ids were
+ * requested, which were refused and why, and which PayPal action ran.
+ */
+export function agentTrace(transcript: Anthropic.MessageParam[]): TraceStep[] {
+  const steps: TraceStep[] = [];
+  const results = new Map<string, { content: string; isError: boolean }>();
+  for (const m of transcript) {
+    if (m.role !== "user" || typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if (b.type !== "tool_result") continue;
+      const content =
+        typeof b.content === "string"
+          ? b.content
+          : (b.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("");
+      results.set(b.tool_use_id, { content, isError: Boolean(b.is_error) });
+    }
+  }
+  let n = 0;
+  for (const m of transcript) {
+    if (m.role !== "assistant" || typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if (b.type !== "tool_use") continue;
+      const r = results.get(b.id);
+      steps.push({
+        n: ++n,
+        tool: b.name,
+        input: (b.input ?? {}) as Record<string, unknown>,
+        result: r?.content ?? "(no result recorded)",
+        blocked: r?.isError ?? false,
+      });
+    }
+  }
+  return steps;
+}
+
 /** The user-visible transcript (text only), for rendering a saved session. */
 export function visibleTranscript(
   transcript: Anthropic.MessageParam[],

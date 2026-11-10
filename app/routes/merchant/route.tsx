@@ -15,7 +15,7 @@ import {
   listWebhookEvents,
   listWinbacks,
 } from "~/lib/retention/queries.server";
-import { sendDueWinbacks, sendWinback } from "~/lib/retention/winback.server";
+import { sendDueWinbacks, sendWhatsNew, sendWinback } from "~/lib/retention/winback.server";
 import { resumeDuePauses } from "~/lib/retention/subscriber.server";
 import { paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT } from "~/lib/retention/plans";
@@ -54,6 +54,12 @@ export async function action({ request }: ActionFunctionArgs) {
   if (form.get("intent") === "send_reminder") {
     const row = await getWinback(String(form.get("id") ?? ""));
     if (row) await sendWinback(row, new URL(request.url).origin);
+  }
+  if (form.get("intent") === "whats_new") {
+    const note = String(form.get("note") ?? "")
+      .trim()
+      .slice(0, 300);
+    if (note) await sendWhatsNew(new URL(request.url).origin, note);
   }
   return redirect("/merchant");
 }
@@ -180,6 +186,36 @@ export default function Merchant() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {reminders.some((r) => r.kind === "feature_update" && r.status === "scheduled") && (
+            <Form
+              method="post"
+              className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted p-4"
+            >
+              <input type="hidden" name="intent" value="whats_new" />
+              <label className="flex min-w-[260px] flex-1 flex-col gap-1 text-sm">
+                <span className="font-medium">Shipped something?</span>
+                <span className="text-muted-foreground">
+                  One line, sent now to everyone who left because something was missing and asked to
+                  hear about it (
+                  {
+                    reminders.filter((r) => r.kind === "feature_update" && r.status === "scheduled")
+                      .length
+                  }{" "}
+                  waiting).
+                </span>
+                <input
+                  name="note"
+                  required
+                  maxLength={300}
+                  placeholder="Decaf is here: a Peruvian Swiss-water decaf joins every plan this month."
+                  className="mt-1 h-11 rounded-xl border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </label>
+              <Button type="submit" variant="brand" disabled={nav.state !== "idle"}>
+                Send what&apos;s new
+              </Button>
+            </Form>
+          )}
           {reminders.length === 0 ? (
             <p className="text-sm text-muted-foreground">None scheduled.</p>
           ) : (

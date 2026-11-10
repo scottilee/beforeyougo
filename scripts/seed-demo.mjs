@@ -74,6 +74,19 @@ const PERSONAS = [
     plan: "premium",
     note: "eligible (bad experience → refund of the last charge)",
   },
+  // Spares: untouched, eligible subscribers for live demo runs.
+  {
+    email: "sam@example.com",
+    name: "Sam Okafor",
+    plan: "premium",
+    note: "spare — eligible, untouched",
+  },
+  {
+    email: "nora@example.com",
+    name: "Nora Lindqvist",
+    plan: "basic",
+    note: "spare — eligible, untouched",
+  },
 ];
 
 // --- Better Auth mirror (same as scripts/seed-admin.mjs) ---------------------

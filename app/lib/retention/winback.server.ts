@@ -14,7 +14,13 @@
 import { logger } from "~/lib/logger.server";
 import { recordDomainAction } from "~/lib/metrics.server";
 import { sendEmail } from "~/lib/notify/email.server";
-import { patchPrice, type PayPalSubscription } from "~/lib/paypal.server";
+import { winbackEmail } from "~/lib/notify/email-templates.server";
+import {
+  listTransactions,
+  patchPrice,
+  refundCapture,
+  type PayPalSubscription,
+} from "~/lib/paypal.server";
 import { pool } from "~/db/db.server";
 import { MERCHANT, PLANS, type PlanKey } from "./plans";
 import { decideWinback, money, type CancelReason, type WinbackPlan } from "./policy";
@@ -24,6 +30,7 @@ import {
   getWinback,
   getWinbackForSession,
   markWinback,
+  scheduledWinbacks,
   type SessionRow,
   type WinbackRow,
 } from "./queries.server";
@@ -56,70 +63,13 @@ export async function scheduleWinback(session: SessionRow): Promise<WinbackRow |
   return row;
 }
 
-function subjectFor(row: WinbackRow): string {
-  switch (row.kind) {
-    case "price_check_in":
-      return `A better price to come back to ${MERCHANT.name}`;
-    case "feature_update":
-      return `What's new at ${MERCHANT.name} since you left`;
-    case "annual_check_in":
-      return `It's been a while — a small welcome back from ${MERCHANT.name}`;
-  }
-}
-
-function bodyFor(
-  row: WinbackRow,
-  name: string | null,
-  link: string,
-  currency: string,
-): { text: string; html: string } {
-  const hi = `Hi ${name ?? "there"},`;
-  const offer = row.offer
-    ? `If you'd like to come back, your first ${row.offer.cycles === 1 ? "cycle" : `${row.offer.cycles} cycles`} ${row.offer.cycles === 1 ? "is" : "are"} ${Math.round(row.offer.pct * 100)}% off — the link below applies it automatically after you subscribe.`
-    : null;
-  const lines: string[] = [hi, ""];
-  switch (row.kind) {
-    case "price_check_in":
-      lines.push(
-        `When you left ${MERCHANT.name} you said the price was the problem, and you asked us to check back once. This is that one check-in.`,
-      );
-      break;
-    case "feature_update":
-      lines.push(
-        `You asked for one note about what's new at ${MERCHANT.name}. Here it is — have a look at the current plans and what they include.`,
-      );
-      break;
-    case "annual_check_in":
-      lines.push(
-        `It's been about a year since you left ${MERCHANT.name}, and you asked us to say hello once. Hello.`,
-      );
-      break;
-  }
-  if (offer) lines.push("", offer);
-  lines.push(
-    "",
-    `Plans: ${link}`,
-    "",
-    "This is the only reminder you asked for; we won't send another.",
-    "",
-    `— ${MERCHANT.name}`,
-  );
-  const text = lines.join("\n");
-  const html = `<div style="font-family:system-ui,sans-serif;line-height:1.55;color:#12264A">${lines
-    .map((l) =>
-      l === ""
-        ? "<br>"
-        : l.startsWith("Plans: ")
-          ? `<p><a href="${link}">See the plans</a></p>`
-          : `<p>${l}</p>`,
-    )
-    .join("")}</div>`;
-  void currency; // amounts are percentages; currency only matters at redemption
-  return { text, html };
-}
-
 /** Send one reminder now (due or merchant-triggered). Idempotent on status. */
-export async function sendWinback(row: WinbackRow, origin: string): Promise<boolean> {
+export async function sendWinback(
+  row: WinbackRow,
+  origin: string,
+  /** Merchant's one-line note for a "what's new" send (feature_update reminders). */
+  note?: string,
+): Promise<boolean> {
   if (row.status !== "scheduled") return false;
   const u = (
     await pool.query<{ email: string; name: string | null }>(
@@ -129,18 +79,38 @@ export async function sendWinback(row: WinbackRow, origin: string): Promise<bool
   ).rows[0];
   if (!u) return false;
   const link = `${origin}/pricing?offer=${row.id}`;
-  const { text, html } = bodyFor(row, u.name, link, process.env.PAYPAL_CURRENCY || "USD");
-  await sendEmail({
-    to: u.email,
-    subject: subjectFor(row),
-    text,
-    html,
-    type: "other",
-    tracking: false,
+  const offer = row.offer
+    ? `If you'd like to come back, your first ${row.offer.cycles === 1 ? "cycle is" : `${row.offer.cycles} cycles are`} ${Math.round(row.offer.pct * 100)}% off. The link below applies it automatically after you subscribe.`
+    : null;
+  const { subject, text, html } = await winbackEmail({
+    merchant: MERCHANT.name,
+    name: u.name,
+    kind: row.kind,
+    offer,
+    note: note?.trim() || null,
+    url: link,
   });
+  await sendEmail({ to: u.email, subject, text, html, type: "other", tracking: false });
   await markWinback(row.id, "sent");
   recordDomainAction("winback_send", "success");
   return true;
+}
+
+/**
+ * "What's new": the merchant shipped something, so every subscriber who left
+ * because something was missing — and asked to hear about it — gets their one
+ * note now, with the merchant's sentence, instead of on the scheduled date.
+ */
+export async function sendWhatsNew(origin: string, note: string): Promise<number> {
+  let n = 0;
+  for (const row of await scheduledWinbacks("feature_update")) {
+    try {
+      if (await sendWinback(row, origin, note)) n += 1;
+    } catch (e) {
+      logger.error("what's-new send failed", { id: row.id, error: e });
+    }
+  }
+  return n;
 }
 
 /** Send everything that is due. Returns how many went out. */
@@ -168,26 +138,55 @@ export async function claimableWinback(
 }
 
 /**
- * Apply a reminder's rejoin offer to a freshly approved subscription: a real
- * PayPal price override for the offer's cycles. Returns the new price or null.
+ * Apply a reminder's rejoin offer to a freshly approved subscription, literally:
+ * PayPal charges the first cycle at approval, before we get control, so the
+ * first cycle's discount is a REFUND of that share of the first capture; any
+ * further discounted cycles are a price override on the subscription. Both are
+ * real PayPal calls. Returns what was applied, or null when nothing could be.
  */
 export async function redeemWinback(
   row: WinbackRow,
   paypal: PayPalSubscription,
   planKey: PlanKey,
-): Promise<{ newPrice: number; cycles: number } | null> {
+): Promise<{ refunded: number; newPrice: number | null; cycles: number } | null> {
   if (!row.offer) return null;
   const plan = PLANS[planKey];
-  const newPrice = Math.round(plan.price * (1 - row.offer.pct) * 100) / 100;
+  const { pct, cycles } = row.offer;
   const currency =
     paypal.billing_info?.last_payment?.amount.currency_code ?? process.env.PAYPAL_CURRENCY ?? "USD";
-  await patchPrice(paypal.id, newPrice, currency);
+  const round = (n: number) => Math.round(n * 100) / 100;
+
+  // 1. First cycle: refund the discount share of the approval charge, if it exists yet.
+  let refunded = 0;
+  const since = new Date(Date.now() - DAY).toISOString();
+  const first = (await listTransactions(paypal.id, since)).find((t) => t.status === "COMPLETED");
+  if (first) {
+    const gross = Number(first.amount_with_breakdown?.gross_amount?.value ?? 0);
+    refunded = round(gross * pct);
+    if (refunded >= 1) {
+      await refundCapture(
+        first.id,
+        refunded,
+        `${MERCHANT.name} welcome back: ${Math.round(pct * 100)}% off your first cycle`,
+        currency,
+      );
+    } else refunded = 0;
+  }
+
+  // 2. Further cycles: a price override (the merchant restores list price later).
+  let newPrice: number | null = null;
+  if (cycles > 1) {
+    newPrice = round(plan.price * (1 - pct));
+    await patchPrice(paypal.id, newPrice, currency);
+  }
+
   await markWinback(row.id, "redeemed");
   recordDomainAction("winback_redeem", "success");
   logger.info("win-back offer redeemed", {
     reminder: row.id,
     subscription: paypal.id,
-    newPrice: money(newPrice, currency),
+    refunded: money(refunded, currency),
+    newPrice: newPrice === null ? null : money(newPrice, currency),
   });
-  return { newPrice, cycles: row.offer.cycles };
+  return { refunded, newPrice, cycles };
 }
