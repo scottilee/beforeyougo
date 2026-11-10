@@ -11,6 +11,7 @@ import { requireMerchant } from "~/auth/auth";
 import { agentTrace, visibleTranscript } from "~/lib/retention/agent.server";
 import { money as fmtMoney } from "~/lib/retention/policy";
 import { getSessionForDashboard } from "~/lib/retention/queries.server";
+import { paypalMerchantSubscriptionUrl } from "~/lib/paypal.server";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   await requireMerchant(request);
@@ -24,6 +25,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       subscriber: s.subscriber,
       email: s.email,
       paypalId: s.paypal_subscription_id,
+      paypalUrl: paypalMerchantSubscriptionUrl(s.paypal_subscription_id),
       reason: s.reason,
       remedy: s.remedy,
       remedyParams: s.remedy_params,
@@ -65,7 +67,15 @@ export default function MerchantSession() {
               <CardDescription>
                 {session.kind === "recovery" ? "Failed-payment recovery" : "Cancel attempt"} ·{" "}
                 {session.status} · {new Date(session.startedAt).toLocaleString()} · PayPal{" "}
-                {session.paypalId}
+                <a
+                  href={session.paypalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono underline underline-offset-4 hover:text-brand"
+                  title="Open this subscription in PayPal's own dashboard"
+                >
+                  {session.paypalId}
+                </a>
                 {session.simulated && " · SIMULATED"}
               </CardDescription>
             </CardHeader>

@@ -16,6 +16,18 @@ const HOSTS = {
   live: "https://api-m.paypal.com",
 } as const;
 
+/** PayPal's own web UI for a subscription — the merchant's view (proof outside our app). */
+export function paypalMerchantSubscriptionUrl(subscriptionId: string): string {
+  const host = paypalEnv() === "live" ? "https://www.paypal.com" : "https://www.sandbox.paypal.com";
+  return `${host}/billing/subscriptions/${encodeURIComponent(subscriptionId)}`;
+}
+
+/** Where a subscriber manages their automatic payments in their own PayPal account. */
+export function paypalBuyerAutopayUrl(): string {
+  const host = paypalEnv() === "live" ? "https://www.paypal.com" : "https://www.sandbox.paypal.com";
+  return `${host}/myaccount/autopay/`;
+}
+
 export function paypalEnv(): keyof typeof HOSTS {
   return process.env.PAYPAL_ENV === "live" ? "live" : "sandbox";
 }

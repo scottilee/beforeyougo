@@ -404,7 +404,7 @@ export default function Cancel() {
                 <span className="text-sm text-muted-foreground">
                   {outcome && /cancel$/.test(outcome.remedyId)
                     ? "Your subscription is cancelled."
-                    : "A confirmation is on its way to your email."}
+                    : "Your change is confirmed on PayPal."}
                 </span>
                 <Button asChild>
                   <Link to="/home">Close</Link>

@@ -112,6 +112,13 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
         break;
       case "console":
         sentEmails.push(message);
+        // Local dev: keep a copy in the database too, so the merchant dashboard's
+        // Outbox can show it. Never during tests (no database there).
+        if (!process.env.VITEST && process.env.NODE_ENV !== "test") {
+          await storeDemoEmail(message).catch((err) =>
+            logger.warn("could not store console email for the outbox", { error: String(err) }),
+          );
+        }
         logger.info("email (console transport)", {
           to: message.to,
           subject: message.subject,

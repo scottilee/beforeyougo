@@ -7,7 +7,12 @@ import { AlertTriangle } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { requireProfile } from "~/auth/auth";
-import { paypalConfigured, activateSubscription, getSubscription } from "~/lib/paypal.server";
+import {
+  paypalConfigured,
+  activateSubscription,
+  getSubscription,
+  paypalBuyerAutopayUrl,
+} from "~/lib/paypal.server";
 import { MERCHANT, PLANS } from "~/lib/retention/plans";
 import {
   abandonOpenSessions,
@@ -52,6 +57,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       tenureDays: state.input.tenureDays,
       totalPaid: state.input.totalPaid,
       paypalId: state.row.paypal_subscription_id,
+      paypalManageUrl: paypalBuyerAutopayUrl(),
     },
   });
 }
@@ -216,7 +222,17 @@ export default function Home() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-card p-6">
             <div className="flex flex-col">
               <span>Billing through PayPal</span>
-              <span className="font-mono text-xs text-muted-foreground">{state.paypalId}</span>
+              <span className="text-xs text-muted-foreground">
+                <span className="font-mono">{state.paypalId}</span> ·{" "}
+                <a
+                  href={state.paypalManageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-4 hover:text-brand"
+                >
+                  View in your PayPal account
+                </a>
+              </span>
             </div>
             {state.status === "ACTIVE" && (
               <div className="flex flex-wrap items-center gap-3">

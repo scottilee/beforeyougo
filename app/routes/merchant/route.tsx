@@ -30,7 +30,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
   if (paypalConfigured()) await resumeDuePauses().catch(() => 0);
   // Due win-back reminders go out whenever the dashboard loads (no separate cron).
   await sendDueWinbacks(new URL(request.url).origin).catch(() => 0);
-  const demoMail = (process.env.NOTIFY_EMAIL_TRANSPORT || process.env.NOTIFY_TRANSPORT) === "demo";
+  // The Outbox shows stored mail: the demo transport in hosted demos, and the
+  // console transport locally (it stores a copy too), so no email ever has to be
+  // delivered for the recovery and win-back messages to be seen.
+  const demoMail = ["demo", "console"].includes(
+    process.env.NOTIFY_EMAIL_TRANSPORT || process.env.NOTIFY_TRANSPORT || "console",
+  );
   const [sessions, webhooks, outbox, reminders, rules] = await Promise.all([
     listSessionsForDashboard(),
     listWebhookEvents(),
@@ -58,6 +63,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
     netSaved: completed.reduce((sum, s) => sum + Number(s.net_saved ?? 0), 0),
     offerCost: completed.reduce((sum, s) => sum + Number(s.offer_cost ?? 0), 0),
   };
+  // The two numbers a merchant asks for first.
+  const decided = stats.retained + stats.cancelled;
+  const retentionRate = decided ? stats.retained / decided : null;
+  const avgSaved = real.length ? stats.netSaved / real.length : null;
   // Chart rows: one per reason (plus "no reason given" for one-step cancels), in a
   // fixed order so the chart never reshuffles as data arrives.
   const order: (CancelReason | "none")[] = [
@@ -78,7 +87,16 @@ export async function loader({ request }: LoaderFunctionArgs) {
       abandoned: rows.filter((s) => s.status === "abandoned").length,
     };
   });
-  return data({ sessions, webhooks, stats, outbox, demoMail, reminders, chart, policy });
+  return data({
+    sessions,
+    webhooks,
+    stats: { ...stats, retentionRate, avgSaved },
+    outbox,
+    demoMail,
+    reminders,
+    chart,
+    policy,
+  });
 }
 
 /** Merchant actions: send a reminder early, or fire "what's new" to the waiting ones. */
@@ -108,14 +126,23 @@ export default function Merchant() {
   useEffect(() => setMounted(true), []);
 
   const tiles = [
-    { label: "Cancel attempts", value: String(stats.sessions) },
-    { label: "Retained", value: String(stats.retained), hint: "left with a remedy, not a cancel" },
-    { label: "Cancelled", value: String(stats.cancelled) },
+    {
+      label: "Retention rate",
+      value: stats.retentionRate === null ? "—" : `${Math.round(stats.retentionRate * 100)}%`,
+      hint: `${stats.retained} kept of ${stats.retained + stats.cancelled} decided`,
+    },
     {
       label: "Net revenue saved",
-      value: `$${stats.netSaved.toFixed(2)}`,
-      hint: `offers cost $${stats.offerCost.toFixed(2)}`,
+      value: `${stats.netSaved.toFixed(2)}`,
+      hint: `offers cost ${stats.offerCost.toFixed(2)}`,
     },
+    {
+      label: "Saved per attempt",
+      value: stats.avgSaved === null ? "—" : `${stats.avgSaved.toFixed(2)}`,
+      hint: `across ${stats.sessions} cancel attempts`,
+    },
+    { label: "Retained", value: String(stats.retained), hint: "left with a remedy, not a cancel" },
+    { label: "Cancelled", value: String(stats.cancelled) },
     { label: "No offer (policy)", value: String(stats.noOffer), hint: "cool-down or abuse rules" },
     { label: "Abandoned", value: String(stats.abandoned), hint: "opened, never finished" },
   ];
@@ -136,7 +163,7 @@ export default function Merchant() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {tiles.map((t) => (
           <Card key={t.label}>
             <CardContent className="p-4">
