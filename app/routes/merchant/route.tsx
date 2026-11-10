@@ -70,7 +70,7 @@ export default function Merchant() {
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 {t.label}
               </p>
-              <p className="mt-1 text-2xl font-extrabold tabular-nums">{t.value}</p>
+              <p className="mt-1 text-[28px] font-light tabular-nums">{t.value}</p>
               {t.hint && <p className="text-xs text-muted-foreground">{t.hint}</p>}
             </CardContent>
           </Card>

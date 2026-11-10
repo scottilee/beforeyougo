@@ -1,20 +1,19 @@
+// Kettle & Crumb landing page (from the design mockup): hero, this month's roast,
+// how it works, the two plans with real PayPal subscribe buttons, how cancelling
+// works, and a closing call to action.
 import type { MetaFunction, LoaderFunctionArgs } from "react-router";
 import { Link } from "react-router";
-import { ArrowRight, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
+import { BeanIcon } from "~/components/BrandMark";
+import { PlanCard } from "~/components/PlanCard";
 import { redirectIfLoggedIn } from "~/auth/auth";
-import { MERCHANT } from "~/lib/retention/plans";
-import { siteConfig } from "~/lib/site-config";
+import { MERCHANT, PLANS } from "~/lib/retention/plans";
 
 export const meta: MetaFunction = () => {
   return [
-    { title: `${siteConfig.name} — a fair exit for subscribers` },
-    {
-      name: "description",
-      content:
-        "An AI agent that asks why a subscriber is leaving, fixes the reason on PayPal when it can, and never blocks the door.",
-    },
+    { title: `${MERCHANT.name} — Coffee subscription` },
+    { name: "description", content: MERCHANT.description },
   ];
 };
 
@@ -23,63 +22,155 @@ export async function loader({ request }: LoaderFunctionArgs) {
   return null;
 }
 
-const points = [
+const how = [
+  { title: "Roasted to order", text: "Roasted Monday, shipped Tuesday, at your door by Thursday." },
   {
-    icon: Sparkles,
-    title: "Fixes the reason, not the price",
-    text: "Too expensive, not using it, something broke — each gets a different remedy: pause, discount, downgrade or refund, executed on PayPal.",
+    title: "Whole bean or ground",
+    text: "Tell us your brewer once and every bag arrives ready for it.",
   },
   {
-    icon: ShieldCheck,
-    title: "Can't be gamed",
-    text: "A deterministic policy computes what can be offered from real billing history. One offer a year. Repeat start-and-abandon gets nothing.",
+    title: "Reminder emails before every charge",
+    text: "Three days ahead, with the amount and a link to change it.",
+  },
+];
+
+const steps = [
+  { title: "Press Cancel", text: "A short chat opens. “Just cancel” sits right there in it." },
+  { title: "Tell us why", text: "Bags piling up, too pricey, a bad bag. Whatever it is." },
+  {
+    title: "Get one fair option",
+    text: `Pause, drop to ${PLANS.basic.name}, refund your last charge, or cancel now.`,
   },
   {
-    icon: Wallet,
-    title: "Shows the money",
-    text: "Every session lands on the merchant dashboard with the reason, the remedy and the net revenue saved.",
+    title: "See it happen",
+    text: "PayPal applies it right away and we show your new plan and next charge.",
   },
 ];
 
 export default function Index() {
   return (
-    <div className="mx-auto w-full max-w-5xl px-6 py-16">
-      <div className="text-center">
-        <p className="text-sm font-semibold uppercase tracking-widest text-primary">
-          {siteConfig.name}
-        </p>
-        <h1 className="mt-3 text-5xl font-extrabold leading-tight tracking-tight sm:text-6xl">
-          Before you go,
-          <br />
-          let&apos;s fix what&apos;s wrong.
+    <div>
+      {/* Hero */}
+      <section className="mx-auto flex w-full max-w-[1120px] flex-col items-center gap-7 px-6 pb-10 pt-12 text-center sm:px-8 sm:pt-16">
+        <h1 className="max-w-[900px] text-balance text-[clamp(44px,6.5vw,84px)] font-light leading-[1.02] tracking-[-0.03em]">
+          Fresh coffee every month. <span className="font-medium text-brand">Nothing</span> sneaky
+          after.
         </h1>
-        <p className="mx-auto mt-5 max-w-2xl text-xl text-muted-foreground">
-          A retention agent for PayPal subscriptions. It asks why, offers one fair remedy, and
-          executes it — or cancels in one step. Demoed on{" "}
-          <span className="font-medium text-foreground">{MERCHANT.name}</span>.
+        <p className="max-w-[620px] text-xl leading-relaxed text-ink-soft">
+          {MERCHANT.description}
         </p>
-        <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Button asChild size="lg">
-            <Link to="/pricing">
-              Try the demo store <ArrowRight />
-            </Link>
+        <div className="flex flex-wrap justify-center gap-3.5">
+          <Button asChild size="lg" variant="brand">
+            <Link to="/pricing">Subscribe with PayPal</Link>
           </Button>
-          <Button asChild size="lg" variant="outline">
-            <Link to="/login">Sign in</Link>
+          <Button
+            asChild
+            size="lg"
+            variant="outline-soft"
+            className="border-[#B8C4D4] bg-transparent dark:border-border"
+          >
+            <a href="#exit">How cancelling works</a>
           </Button>
         </div>
-      </div>
-      <div className="mt-20 grid gap-8 sm:grid-cols-3">
-        {points.map((p) => (
-          <div key={p.title}>
-            <span className="grid size-10 place-items-center rounded-lg bg-accent text-primary">
-              <p.icon className="size-5" />
+      </section>
+
+      {/* This month's roast */}
+      <section className="mx-auto w-full max-w-[1120px] px-6 pb-20 pt-6 sm:px-8">
+        <div className="grid gap-6 rounded-[32px] bg-primary p-7 text-[#E4EBF5] sm:p-14 md:grid-cols-3">
+          <div className="flex flex-col gap-3.5">
+            <span className="text-[13px] uppercase tracking-[0.14em] text-[#9FB3D1]">
+              {MERCHANT.roast.label}
             </span>
-            <h2 className="mt-4 text-lg font-bold">{p.title}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{p.text}</p>
+            <span className="text-3xl font-medium leading-tight">{MERCHANT.roast.name}</span>
+            <span className="text-[#B9C7DD]">{MERCHANT.roast.notes}</span>
+          </div>
+          <div className="flex min-h-[180px] items-center justify-center">
+            <div className="flex size-[168px] items-center justify-center rounded-full border-[1.5px] border-[#3D5A86]">
+              <div className="flex size-[116px] items-center justify-center rounded-full bg-[#1E3A66] text-[#EEF2F6]">
+                <BeanIcon />
+              </div>
+            </div>
+          </div>
+          <dl className="flex flex-col justify-center gap-2.5">
+            {MERCHANT.roast.brews.map(([brew, ratio], i) => (
+              <div
+                key={brew}
+                className={`flex justify-between py-2.5 ${i < MERCHANT.roast.brews.length - 1 ? "border-b border-[#2C4673]" : ""}`}
+              >
+                <dt>{brew}</dt>
+                <dd className="text-[#9FB3D1]">{ratio}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section
+        id="how"
+        className="mx-auto grid w-full max-w-[1120px] gap-10 px-6 pb-20 sm:px-8 md:grid-cols-3"
+      >
+        {how.map((h) => (
+          <div key={h.title} className="flex flex-col gap-2.5">
+            <h3 className="text-[22px] font-medium">{h.title}</h3>
+            <p className="leading-relaxed text-ink-soft">{h.text}</p>
           </div>
         ))}
-      </div>
+      </section>
+
+      {/* Plans */}
+      <section id="plans" className="border-y border-border bg-card">
+        <div className="mx-auto grid w-full max-w-[1120px] items-stretch gap-6 px-6 py-20 sm:px-8 md:grid-cols-3">
+          <div className="flex flex-col justify-center gap-3.5">
+            <h2 className="text-[44px] font-normal leading-[1.1] tracking-[-0.02em]">
+              Two plans, both monthly
+            </h2>
+            <p className="text-[17px] leading-relaxed text-ink-soft">
+              Free shipping on both. Downgrade, pause or leave from your account page.
+            </p>
+          </div>
+          <PlanCard plan={PLANS.basic} />
+          <PlanCard plan={PLANS.premium} featured />
+        </div>
+      </section>
+
+      {/* Cancelling */}
+      <section
+        id="exit"
+        className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-6 py-24 sm:px-8"
+      >
+        <div className="flex max-w-[700px] flex-col gap-3.5">
+          <p className="text-[13px] font-medium uppercase tracking-[0.14em] text-brand">
+            Cancelling
+          </p>
+          <h2 className="text-[44px] font-normal leading-[1.1] tracking-[-0.02em]">
+            We ask why once. Then we do what fits.
+          </h2>
+        </div>
+        <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {steps.map((s, i) => (
+            <li key={s.title} className="flex flex-col gap-2.5 rounded-[18px] bg-card p-6">
+              <span className="text-sm text-muted-foreground">Step {i + 1}</span>
+              <strong className="text-xl font-medium">{s.title}</strong>
+              <span className="leading-relaxed text-ink-soft">{s.text}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* Closing CTA (sits directly above the global footer, same navy) */}
+      <section className="bg-primary text-[#E4EBF5]">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-6 px-6 py-16 sm:px-8">
+          <h2 className="text-4xl font-light">Next roast ships Tuesday.</h2>
+          <Button
+            asChild
+            size="lg"
+            className="bg-background text-foreground hover:bg-background/90"
+          >
+            <Link to="/pricing">Subscribe with PayPal</Link>
+          </Button>
+        </div>
+      </section>
     </div>
   );
 }

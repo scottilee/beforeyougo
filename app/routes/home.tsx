@@ -1,12 +1,11 @@
-// The subscriber's account page: live subscription state from PayPal, the
-// recovery banner after a failed payment, and the two ways out — talk to the
-// agent, or the one-step "Cancel now" that is always visible.
+// The subscriber's account page (from the design mockup): plan, next charge and
+// last charge as three cards, a billing row with the red outlined Cancel, and
+// the one-step cancel that is always visible. State is live from PayPal.
 import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
-import { Form, Link, useLoaderData, useNavigation } from "react-router";
-import { AlertTriangle, MessageSquareText, PauseCircle, Play } from "lucide-react";
+import { Form, Link, useLoaderData, useNavigation, useSearchParams } from "react-router";
+import { AlertTriangle } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { requireProfile } from "~/auth/auth";
 import { paypalConfigured, activateSubscription, getSubscription } from "~/lib/paypal.server";
 import { MERCHANT, PLANS } from "~/lib/retention/plans";
@@ -41,7 +40,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
       status: state.paypal.status,
       nextBilling: state.paypal.billing_info?.next_billing_time ?? null,
       lastPayment: state.paypal.billing_info?.last_payment ?? null,
-      failedPayments: state.paypal.billing_info?.failed_payments_count ?? 0,
       pauseUntil: state.row.pause_until,
       tenureDays: state.input.tenureDays,
       totalPaid: state.input.totalPaid,
@@ -81,201 +79,184 @@ export async function action({ request }: ActionFunctionArgs) {
   return data({ error: "unknown intent" }, { status: 400 });
 }
 
-const fmtDate = (iso: string | Date | null) =>
-  iso
-    ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
-    : "—";
+export const fmtDate = (iso: string | Date | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—";
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-[18px] bg-card p-6">
+      <span className="text-[13px] text-muted-foreground">{label}</span>
+      <strong className="text-[22px] font-medium leading-tight">{value}</strong>
+      {sub && <span className="text-sm text-muted-foreground">{sub}</span>}
+    </div>
+  );
+}
 
 export default function Home() {
   const { name, configured, state, recovery } = useLoaderData<typeof loader>();
+  const [params] = useSearchParams();
   const nav = useNavigation();
   const busy = nav.state !== "idle";
-
-  if (!configured) {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-8">
-        <Card>
-          <CardHeader>
-            <CardTitle>PayPal is not configured</CardTitle>
-            <CardDescription>
-              Set PAYPAL_BASIC_AUTH (or client id + secret) and run the seed.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
-    );
-  }
-
-  if (!state) {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-8 space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-2xl font-extrabold tracking-tight">
-              Welcome, {name}
-            </CardTitle>
-            <CardDescription>
-              You don&apos;t have a {MERCHANT.name} subscription yet.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button asChild>
-              <Link to="/pricing">Choose a plan</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  const active = state.status === "ACTIVE";
-  const suspended = state.status === "SUSPENDED";
-  const cancelled = state.status === "CANCELLED" || state.status === "EXPIRED";
+  const justCancelled = params.get("cancelled") === "1";
+  const welcome = params.get("welcome") === "1";
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 space-y-6">
-      {recovery && (
-        <div className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4">
-          <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
-          <div className="flex-1">
-            <p className="font-semibold">Your last payment didn&apos;t go through</p>
-            <p className="text-sm text-muted-foreground">
-              PayPal reported a failed charge on {fmtDate(recovery.startedAt)}. Let&apos;s sort it
-              out so you keep your access.
-            </p>
+    <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-7 px-6 pb-20 pt-4 sm:px-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-[44px] font-light leading-none">Account</h1>
+        <span className="text-[15px] text-muted-foreground">{name}</span>
+      </div>
+
+      {!configured && (
+        <div className="rounded-[18px] bg-card p-6">
+          <strong className="font-medium">PayPal is not configured.</strong>{" "}
+          <span className="text-ink-soft">
+            Set PAYPAL_BASIC_AUTH (or client id + secret) and run the seed.
+          </span>
+        </div>
+      )}
+
+      {configured && !state && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[18px] bg-card p-6">
+          <div>
+            <strong className="text-[22px] font-medium">No subscription yet</strong>
+            <p className="text-ink-soft">Pick a plan and your first bag ships Tuesday.</p>
           </div>
-          <Button asChild size="sm">
-            <Link to={`/cancel?session=${recovery.id}`}>Fix it</Link>
+          <Button asChild variant="brand">
+            <Link to="/pricing">See the plans</Link>
           </Button>
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardDescription>{MERCHANT.name} subscription</CardDescription>
-          <CardTitle className="flex flex-wrap items-baseline gap-x-3 text-3xl font-extrabold tracking-tight">
-            {state.plan.name}
-            <span className="text-xl font-semibold text-muted-foreground">
-              ${state.price.toFixed(2)}/month
-            </span>
-            <StatusPill status={state.status} />
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-6 sm:grid-cols-2">
-          <dl className="grid grid-cols-2 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">Next billing</dt>
-            <dd>
-              {suspended
-                ? `Paused until ${fmtDate(state.pauseUntil)}`
-                : cancelled
-                  ? "—"
-                  : fmtDate(state.nextBilling)}
-            </dd>
-            <dt className="text-muted-foreground">Last payment</dt>
-            <dd>
-              {state.lastPayment
-                ? `$${Number(state.lastPayment.amount.value).toFixed(2)} on ${fmtDate(state.lastPayment.time)}`
-                : "—"}
-            </dd>
-            <dt className="text-muted-foreground">Member for</dt>
-            <dd>{state.tenureDays} days</dd>
-            <dt className="text-muted-foreground">Total paid</dt>
-            <dd>${state.totalPaid.toFixed(2)}</dd>
-            <dt className="text-muted-foreground">PayPal id</dt>
-            <dd className="font-mono text-xs">{state.paypalId}</dd>
-          </dl>
-          <ul className="space-y-1 text-sm text-muted-foreground">
+      {state && (
+        <>
+          {welcome && (
+            <p className="rounded-[18px] border-[1.5px] border-brand bg-card p-4 text-ink-soft">
+              Welcome to {MERCHANT.name}. PayPal confirmed your subscription; the first bag is on
+              its way.
+            </p>
+          )}
+          {justCancelled && (
+            <p className="rounded-[18px] bg-card p-4 text-ink-soft">
+              Your subscription is cancelled. Nothing else ships or is charged.
+            </p>
+          )}
+          {recovery && (
+            <div className="flex flex-wrap items-center gap-4 rounded-[18px] border-[1.5px] border-destructive/60 bg-card p-5">
+              <AlertTriangle className="size-5 shrink-0 text-destructive" />
+              <div className="flex-1">
+                <strong className="font-medium">Your last payment didn&apos;t go through</strong>
+                <p className="text-sm text-ink-soft">
+                  PayPal reported a failed charge on {fmtDate(recovery.startedAt)}. Nothing is lost
+                  yet.
+                </p>
+              </div>
+              <Button asChild>
+                <Link to={`/cancel?session=${recovery.id}`}>Sort it out</Link>
+              </Button>
+            </div>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <Stat
+              label="Plan"
+              value={`${state.plan.name} · $${state.price.toFixed(state.price % 1 ? 2 : 0)}/mo`}
+              sub={statusLine(state.status)}
+            />
+            <Stat
+              label={state.status === "SUSPENDED" ? "Paused until" : "Next charge"}
+              value={
+                state.status === "SUSPENDED"
+                  ? fmtDate(state.pauseUntil)
+                  : state.status === "ACTIVE"
+                    ? fmtDate(state.nextBilling)
+                    : "None"
+              }
+              sub={state.status === "ACTIVE" ? "Reminder email three days before" : undefined}
+            />
+            <Stat
+              label="Last charge"
+              value={
+                state.lastPayment
+                  ? `$${Number(state.lastPayment.amount.value).toFixed(2)} · ${fmtDate(state.lastPayment.time)}`
+                  : "—"
+              }
+              sub={`${state.tenureDays} days with us · $${state.totalPaid.toFixed(2)} total`}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-card p-6">
+            <div className="flex flex-col">
+              <span>Billing through PayPal</span>
+              <span className="font-mono text-xs text-muted-foreground">{state.paypalId}</span>
+            </div>
+            {state.status === "ACTIVE" && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Form method="post">
+                  <input type="hidden" name="intent" value="cancel_now" />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="text-sm text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+                  >
+                    {busy && nav.formData?.get("intent") === "cancel_now"
+                      ? "Cancelling…"
+                      : "Just cancel, no questions"}
+                  </button>
+                </Form>
+                <Button asChild variant="outline-destructive">
+                  <Link to="/cancel">Cancel subscription</Link>
+                </Button>
+              </div>
+            )}
+            {state.status === "SUSPENDED" && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Form method="post">
+                  <input type="hidden" name="intent" value="cancel_now" />
+                  <Button type="submit" variant="outline-destructive" disabled={busy}>
+                    Cancel instead
+                  </Button>
+                </Form>
+                <Form method="post">
+                  <input type="hidden" name="intent" value="resume" />
+                  <Button type="submit" variant="brand" disabled={busy}>
+                    Resume now
+                  </Button>
+                </Form>
+              </div>
+            )}
+            {(state.status === "CANCELLED" || state.status === "EXPIRED") && (
+              <Button asChild variant="outline">
+                <Link to="/pricing">Start again</Link>
+              </Button>
+            )}
+            {state.status === "APPROVAL_PENDING" && (
+              <span className="text-sm text-ink-soft">Waiting for your approval on PayPal.</span>
+            )}
+          </div>
+
+          <ul className="grid gap-2 text-sm text-ink-soft sm:grid-cols-2">
             {state.plan.features.map((f) => (
-              <li key={f}>• {f}</li>
+              <li key={f}>· {f}</li>
             ))}
           </ul>
-        </CardContent>
-      </Card>
-
-      {active && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Thinking of leaving?</CardTitle>
-            <CardDescription>
-              Tell us why and we&apos;ll try to fix it, or cancel in one step. Either way it&apos;s
-              your call.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3">
-            <Button asChild>
-              <Link to="/cancel">
-                <MessageSquareText /> Cancel subscription
-              </Link>
-            </Button>
-            <Form method="post">
-              <input type="hidden" name="intent" value="cancel_now" />
-              <Button type="submit" variant="outline" disabled={busy}>
-                {busy && nav.formData?.get("intent") === "cancel_now"
-                  ? "Cancelling…"
-                  : "Just cancel now"}
-              </Button>
-            </Form>
-          </CardContent>
-        </Card>
-      )}
-
-      {suspended && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <PauseCircle className="size-5" /> Your subscription is paused
-            </CardTitle>
-            <CardDescription>
-              Billing resumes automatically on {fmtDate(state.pauseUntil)}. You can come back
-              sooner.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3">
-            <Form method="post">
-              <input type="hidden" name="intent" value="resume" />
-              <Button type="submit" disabled={busy}>
-                <Play /> Resume now
-              </Button>
-            </Form>
-            <Form method="post">
-              <input type="hidden" name="intent" value="cancel_now" />
-              <Button type="submit" variant="outline" disabled={busy}>
-                Cancel instead
-              </Button>
-            </Form>
-          </CardContent>
-        </Card>
-      )}
-
-      {cancelled && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">This subscription is cancelled</CardTitle>
-            <CardDescription>
-              Thanks for practicing with us. You can start again any time.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button asChild variant="outline">
-              <Link to="/pricing">See plans</Link>
-            </Button>
-          </CardContent>
-        </Card>
+        </>
       )}
     </div>
   );
 }
 
-export function StatusPill({ status }: { status: string }) {
-  const tone =
-    status === "ACTIVE"
-      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-      : status === "SUSPENDED"
-        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-        : "bg-muted text-muted-foreground";
-  return (
-    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold tracking-wide ${tone}`}>
-      {status}
-    </span>
-  );
+function statusLine(status: string): string {
+  switch (status) {
+    case "ACTIVE":
+      return "Active";
+    case "SUSPENDED":
+      return "Paused — billing resumes automatically";
+    case "CANCELLED":
+      return "Cancelled";
+    case "APPROVAL_PENDING":
+      return "Awaiting PayPal approval";
+    default:
+      return status;
+  }
 }

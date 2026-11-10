@@ -3,11 +3,11 @@ import { allowedRemedy, decidePolicy, netSaved, type PolicyInput } from "./polic
 
 const base: PolicyInput = {
   planKey: "premium",
-  currentPrice: 15,
+  currentPrice: 29,
   status: "ACTIVE",
   tenureDays: 10,
-  totalPaid: 15,
-  lastCharge: { amount: 15, ageDays: 10, captureId: "CAP1" },
+  totalPaid: 29,
+  lastCharge: { amount: 29, ageDays: 10, captureId: "CAP1" },
   refundsLast365: 0,
   offersLast365: 0,
   abandonedLast90: 0,
@@ -22,16 +22,16 @@ describe("policy engine", () => {
     expect(ids(d)).toEqual(["pause_1", "discount_20", "downgrade_basic", "refund_full", "cancel"]);
     expect(d.blocked.map((b) => b.id)).toContain("pause_2");
     // Fixed amounts, never model-supplied.
-    expect(allowedRemedy(d, "discount_20")?.params.newPrice).toBe(12);
-    expect(allowedRemedy(d, "refund_full")?.params.refundAmount).toBe(15);
+    expect(allowedRemedy(d, "discount_20")?.params.newPrice).toBe(23.2);
+    expect(allowedRemedy(d, "refund_full")?.params.refundAmount).toBe(29);
   });
 
   it("long tenure unlocks 2-month pause, 30% off and halves an older refund", () => {
     const d = decidePolicy({
       ...base,
       tenureDays: 400,
-      totalPaid: 180,
-      lastCharge: { amount: 15, ageDays: 20, captureId: "CAP2" },
+      totalPaid: 380,
+      lastCharge: { amount: 29, ageDays: 20, captureId: "CAP2" },
     });
     expect(ids(d)).toEqual([
       "pause_1",
@@ -41,8 +41,8 @@ describe("policy engine", () => {
       "refund_half",
       "cancel",
     ]);
-    expect(allowedRemedy(d, "discount_30")?.params.newPrice).toBe(10.5);
-    expect(allowedRemedy(d, "refund_half")?.params.refundAmount).toBe(7.5);
+    expect(allowedRemedy(d, "discount_30")?.params.newPrice).toBe(20.3);
+    expect(allowedRemedy(d, "refund_half")?.params.refundAmount).toBe(14.5);
   });
 
   it("one offer per year: a prior offer leaves only cancel", () => {
@@ -60,7 +60,7 @@ describe("policy engine", () => {
   });
 
   it("basic plan cannot downgrade; already-discounted price gets no discount", () => {
-    const d = decidePolicy({ ...base, planKey: "basic", currentPrice: 4 });
+    const d = decidePolicy({ ...base, planKey: "basic", currentPrice: 12 });
     expect(ids(d)).not.toContain("downgrade_basic");
     expect(ids(d)).not.toContain("discount_20");
     expect(d.blocked.find((b) => b.id === "discount_20")?.rule).toMatch(/already discounted/);
@@ -69,7 +69,7 @@ describe("policy engine", () => {
   it("refund rules: no charge, too old, or already refunded", () => {
     expect(ids(decidePolicy({ ...base, lastCharge: null }))).not.toContain("refund_full");
     expect(
-      ids(decidePolicy({ ...base, lastCharge: { amount: 15, ageDays: 200, captureId: "x" } })),
+      ids(decidePolicy({ ...base, lastCharge: { amount: 29, ageDays: 200, captureId: "x" } })),
     ).not.toContain("refund_half");
     expect(ids(decidePolicy({ ...base, refundsLast365: 1 }))).not.toContain("refund_full");
   });
@@ -81,14 +81,14 @@ describe("policy engine", () => {
   it("revenue model: kept minus cost over a 3-cycle horizon", () => {
     const d = decidePolicy(base);
     const discount = allowedRemedy(d, "discount_20")!;
-    expect(discount.revenueKept).toBe(36); // 12 × 3
-    expect(discount.offerCost).toBe(9); // 3 × 3
-    expect(netSaved(discount)).toBe(27);
+    expect(discount.revenueKept).toBe(69.6); // 23.20 × 3
+    expect(discount.offerCost).toBe(17.4); // 5.80 × 3
+    expect(netSaved(discount)).toBe(52.2);
     const pause = allowedRemedy(d, "pause_1")!;
-    expect(pause.revenueKept).toBe(30);
-    expect(pause.offerCost).toBe(15);
+    expect(pause.revenueKept).toBe(58);
+    expect(pause.offerCost).toBe(29);
     const refund = allowedRemedy(d, "refund_full")!;
-    expect(netSaved(refund)).toBe(30); // 45 − 15
+    expect(netSaved(refund)).toBe(58); // 87 − 29
     expect(netSaved(allowedRemedy(d, "cancel")!)).toBe(0);
   });
 

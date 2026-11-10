@@ -57,6 +57,17 @@ export interface WebhookGridRow {
   note: string | null;
 }
 
+// Kettle & Crumb grid theme: Outfit, teal accent, 12px radius, hairline borders.
+const base = themeQuartz.withParams({
+  fontFamily: "Outfit, system-ui, sans-serif",
+  accentColor: "#0F6E78",
+  borderRadius: 12,
+  wrapperBorderRadius: 18,
+  headerFontWeight: 500,
+  rowHeight: 44,
+  headerHeight: 44,
+});
+
 function useGridTheme() {
   const { theme } = useTheme();
   const dark =
@@ -64,7 +75,19 @@ function useGridTheme() {
     (theme === "system" &&
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches);
-  return useMemo(() => (dark ? themeQuartz.withPart(colorSchemeDark) : themeQuartz), [dark]);
+  return useMemo(
+    () =>
+      dark
+        ? base
+            .withPart(colorSchemeDark)
+            .withParams({ backgroundColor: "#12264A", borderColor: "#2C4673" })
+        : base.withParams({
+            backgroundColor: "#FFFFFF",
+            borderColor: "#E1E7EF",
+            foregroundColor: "#12264A",
+          }),
+    [dark],
+  );
 }
 
 export function SessionsGrid({

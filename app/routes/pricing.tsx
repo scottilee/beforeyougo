@@ -1,17 +1,16 @@
-// The demo store: Summit Yoga's two plans. Subscribing creates a real PayPal
-// subscription server-side and sends the subscriber to PayPal to approve it;
-// /paypal/return verifies the result. Logged-out visitors go to sign up first.
+// Checkout: the two plans, styled like the landing's plan band. Subscribing
+// creates a real PayPal subscription server-side and sends the subscriber to
+// PayPal to approve it; /paypal/return verifies the result. Logged-out visitors
+// go to sign up first.
 import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
-import { Form, Link, useLoaderData, useNavigation } from "react-router";
-import { Check } from "lucide-react";
+import { useLoaderData, useNavigation, useSearchParams } from "react-router";
 
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { getAuthFromRequest } from "~/auth/auth";
 import { createSubscription, paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT, PLANS, paypalPlanId, type PlanKey } from "~/lib/retention/plans";
 import { getSubscriptionForUser } from "~/lib/retention/queries.server";
 import { siteConfig } from "~/lib/site-config";
+import { PlanCard } from "~/components/PlanCard";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const userId = await getAuthFromRequest(request);
@@ -21,7 +20,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
     hasSubscription: Boolean(
       existing && existing.status !== "CANCELLED" && existing.status !== "EXPIRED",
     ),
-    plans: Object.values(PLANS),
     configured: paypalConfigured(),
   });
 }
@@ -45,67 +43,78 @@ export async function action({ request }: ActionFunctionArgs) {
   return redirect(sub.approveUrl);
 }
 
+const next = [
+  [
+    "Approve on PayPal",
+    "You'll be sent to PayPal to confirm the monthly amount. The first bag is charged right away.",
+  ],
+  ["Your account page", "See your plan, next charge and last payment, live from PayPal."],
+  [
+    "Leaving is one button",
+    "Pause, downgrade, a refund or a cancel — the assistant does it on PayPal while you watch.",
+  ],
+] as const;
+
 export default function Pricing() {
-  const { loggedIn, hasSubscription, plans, configured } = useLoaderData<typeof loader>();
+  const { loggedIn, hasSubscription, configured } = useLoaderData<typeof loader>();
+  const [params] = useSearchParams();
   const nav = useNavigation();
+  const cancelled = params.get("cancelled") === "1";
+  const error = params.get("error");
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 py-12">
-      <div className="mb-10 text-center">
-        <p className="text-sm font-semibold uppercase tracking-widest text-primary">
-          {MERCHANT.name}
-        </p>
-        <h1 className="mt-2 text-4xl font-extrabold tracking-tight">{MERCHANT.tagline}</h1>
-        <p className="mt-3 text-muted-foreground">
-          Pick a plan. Change or cancel any time — our assistant, powered by {siteConfig.name},
-          makes leaving as easy as joining.
+    <div className="mx-auto w-full max-w-[1120px] px-6 pb-24 pt-10 sm:px-8">
+      <div className="flex max-w-[700px] flex-col gap-3.5">
+        <p className="text-[13px] font-medium uppercase tracking-[0.14em] text-brand">Pricing</p>
+        <h1 className="text-[44px] font-normal leading-[1.1] tracking-[-0.02em]">
+          Two plans, both monthly
+        </h1>
+        <p className="text-[17px] leading-relaxed text-ink-soft">
+          Free shipping on both. Downgrade, pause or leave from your account page.
         </p>
       </div>
-      <div className="grid gap-6 sm:grid-cols-2">
-        {plans.map((p) => (
-          <Card key={p.key} className={p.key === "premium" ? "border-primary" : ""}>
-            <CardHeader>
-              <CardTitle className="flex items-baseline justify-between">
-                {p.name}
-                <span className="text-2xl font-extrabold">
-                  ${p.price.toFixed(0)}
-                  <span className="text-sm font-medium text-muted-foreground">/mo</span>
-                </span>
-              </CardTitle>
-              <CardDescription>{p.blurb}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <ul className="space-y-2 text-sm">
-                {p.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2">
-                    <Check className="mt-0.5 size-4 text-emerald-600" /> {f}
-                  </li>
-                ))}
-              </ul>
-              {hasSubscription ? (
-                <Button asChild variant="outline" className="w-full">
-                  <Link to="/home">Manage my subscription</Link>
-                </Button>
-              ) : (
-                <Form method="post">
-                  <input type="hidden" name="plan" value={p.key} />
-                  <Button
-                    type="submit"
-                    className="w-full"
-                    disabled={!configured || nav.state !== "idle"}
-                  >
-                    {loggedIn ? "Subscribe with PayPal" : "Sign up to subscribe"}
-                  </Button>
-                </Form>
-              )}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-      {!configured && (
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          PayPal is not configured in this environment.
+
+      {cancelled && (
+        <p className="mt-6 rounded-[18px] bg-card p-4 text-sm text-ink-soft">
+          No problem — nothing was charged. Pick a plan whenever you&apos;re ready.
         </p>
       )}
+      {error && (
+        <p className="mt-6 rounded-[18px] border border-destructive/40 bg-card p-4 text-sm text-destructive">
+          We couldn&apos;t match that PayPal approval to your account. Please try again.
+        </p>
+      )}
+
+      <div className="mt-10 grid gap-6 md:grid-cols-2">
+        <PlanCard
+          plan={PLANS.basic}
+          cta={loggedIn ? "Subscribe with PayPal" : "Sign up to subscribe"}
+          disabled={!configured || nav.state !== "idle"}
+          manageHref={hasSubscription ? "/home" : undefined}
+        />
+        <PlanCard
+          plan={PLANS.premium}
+          featured
+          cta={loggedIn ? "Subscribe with PayPal" : "Sign up to subscribe"}
+          disabled={!configured || nav.state !== "idle"}
+          manageHref={hasSubscription ? "/home" : undefined}
+        />
+      </div>
+
+      <ol className="mt-16 grid gap-4 md:grid-cols-3">
+        {next.map(([title, text], i) => (
+          <li key={title} className="flex flex-col gap-2.5 rounded-[18px] bg-card p-6">
+            <span className="text-sm text-muted-foreground">Step {i + 1}</span>
+            <strong className="text-xl font-medium">{title}</strong>
+            <span className="leading-relaxed text-ink-soft">{text}</span>
+          </li>
+        ))}
+      </ol>
+
+      <p className="mt-10 text-sm text-muted-foreground">
+        Cancellation and retention are handled by {siteConfig.name}; every change runs on
+        PayPal&apos;s subscription API and is confirmed from PayPal&apos;s state.
+        {!configured && " PayPal is not configured in this environment."}
+      </p>
     </div>
   );
 }

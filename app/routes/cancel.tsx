@@ -1,22 +1,34 @@
-// The agent chat. Opening it creates a retention session with a frozen policy
-// snapshot; leaving without finishing marks it abandoned (which the guardrails
-// count). "Cancel now" is always on screen and bypasses the model entirely.
+// The cancel chat, drawn as the design's dialog: the account page dimmed behind,
+// a 560px card with the kettle mark, chat bubbles, a "Done" card once PayPal has
+// confirmed the change, and "Just cancel" always within reach. Opening the route
+// creates a retention session with a frozen policy snapshot; leaving without
+// finishing marks it abandoned (which the guardrails count).
 import { useEffect, useRef, useState } from "react";
 import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
-import { ArrowLeft, Send, ShieldCheck } from "lucide-react";
+import { Check, Send, X } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { KettleIcon } from "~/components/BrandMark";
 import { requireProfile } from "~/auth/auth";
 import { agentConfigured, runAgentTurn, visibleTranscript } from "~/lib/retention/agent.server";
-import { CANCEL_REASONS, type PolicyDecision } from "~/lib/retention/policy";
+import { MERCHANT, PLANS } from "~/lib/retention/plans";
+import type { PolicyDecision } from "~/lib/retention/policy";
 import { abandonOpenSessions, createSession, getSession } from "~/lib/retention/queries.server";
-import { executeRemedy, loadSubscriberState, snapshot } from "~/lib/retention/subscriber.server";
+import {
+  executeRemedy,
+  loadSubscriberState,
+  snapshot,
+  type Outcome,
+} from "~/lib/retention/subscriber.server";
 import { recordDomainAction } from "~/lib/metrics.server";
+import { fmtDate } from "~/routes/home";
+
+/** Hide the shared nav + footer: this route is a full-screen dialog surface. */
+export const handle = { chrome: false };
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { userId } = await requireProfile(request);
+  const { userId, name } = await requireProfile(request);
   const state = await loadSubscriberState(userId);
   if (!state) return redirect("/pricing");
 
@@ -27,28 +39,25 @@ export async function loader({ request }: LoaderFunctionArgs) {
   let session = requested ? await getSession(requested, userId) : null;
   if (session && session.status !== "open") session = null;
   let opening: string[] = [];
+  let live = state;
   if (!session) {
     if (state.paypal.status !== "ACTIVE" && state.paypal.status !== "SUSPENDED")
       return redirect("/home");
     const stale = await abandonOpenSessions(userId);
     // Re-read the policy AFTER marking stale sessions abandoned so the
     // start-and-abandon counter reflects this very behaviour.
-    const fresh = stale > 0 ? await loadSubscriberState(userId) : state;
+    if (stale > 0) live = (await loadSubscriberState(userId))!;
     session = await createSession({
       userId,
-      subscriptionId: fresh!.row.id,
+      subscriptionId: live.row.id,
       kind: "cancel",
-      policy: fresh!.decision,
-      paypalBefore: snapshot(fresh!.paypal, fresh!.price),
+      policy: live.decision,
+      paypalBefore: snapshot(live.paypal, live.price),
     });
     recordDomainAction("retention_start", "success");
-    if (agentConfigured()) {
-      const turn = await runAgentTurn({ session, state: fresh!, userText: null });
-      opening = turn.texts;
-      session.transcript = turn.transcript;
-    }
-  } else if (session.transcript.length === 0 && agentConfigured()) {
-    const turn = await runAgentTurn({ session, state, userText: null });
+  }
+  if (session.transcript.length === 0 && agentConfigured()) {
+    const turn = await runAgentTurn({ session, state: live, userText: null });
     opening = turn.texts;
     session.transcript = turn.transcript;
   }
@@ -57,11 +66,18 @@ export async function loader({ request }: LoaderFunctionArgs) {
     sessionId: session.id,
     kind: session.kind,
     agent: agentConfigured(),
+    firstName: name.split(" ")[0],
     messages: opening.length
       ? opening.map((t) => ({ role: "assistant" as const, text: t }))
       : visibleTranscript(session.transcript),
     policy: publicPolicy(session.policy),
     done: session.status !== "open",
+    account: {
+      planName: PLANS[live.input.planKey].name,
+      price: live.price,
+      nextBilling: live.paypal.billing_info?.next_billing_time ?? null,
+      lastPayment: live.paypal.billing_info?.last_payment ?? null,
+    },
   });
 }
 
@@ -72,7 +88,6 @@ function publicPolicy(d: PolicyDecision) {
     blockers: d.eligibilityBlockers,
     allowed: d.allowed.map((r) => ({ id: r.id, label: r.label, kind: r.kind })),
     blocked: d.blocked.map((b) => ({ id: b.id, rule: b.rule })),
-    reasons: Object.values(CANCEL_REASONS),
   };
 }
 
@@ -89,7 +104,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
   if (intent === "cancel_now") {
     const result = await executeRemedy(session, state.row, "cancel");
-    return data({ texts: [result.summary], done: true, executed: result.remedy.id, error: null });
+    return data({ texts: [] as string[], done: true, outcome: result.outcome, error: null });
   }
   const text = String(form.get("text") ?? "")
     .trim()
@@ -104,52 +119,48 @@ export async function action({ request }: ActionFunctionArgs) {
   return data({
     texts: turn.texts,
     done: turn.done,
-    executed: turn.executed?.remedy.id ?? null,
-    offered: turn.offered?.id ?? null,
+    outcome: turn.executed?.outcome ?? null,
     error: null,
   });
 }
 
 type Msg = { role: "user" | "assistant"; text: string };
+type Reply = { texts?: string[]; done?: boolean; outcome?: Outcome | null; error?: string | null };
 
 export default function Cancel() {
   const {
     sessionId,
     kind,
     agent,
+    firstName,
     messages: initial,
     policy,
     done: initiallyDone,
+    account,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const [messages, setMessages] = useState<Msg[]>(initial);
   const [done, setDone] = useState(initiallyDone);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [text, setText] = useState("");
-  const [executed, setExecuted] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const busy = fetcher.state !== "idle";
 
-  // Append the agent's reply when a turn completes.
   const lastData = useRef<unknown>(null);
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data || fetcher.data === lastData.current) return;
     lastData.current = fetcher.data;
-    const d = fetcher.data as {
-      texts?: string[];
-      done?: boolean;
-      executed?: string | null;
-      error?: string | null;
-    };
+    const d = fetcher.data as Reply;
     if (d.texts?.length)
       setMessages((m) => [...m, ...d.texts!.map((t) => ({ role: "assistant" as const, text: t }))]);
     if (d.error) setMessages((m) => [...m, { role: "assistant", text: d.error! }]);
+    if (d.outcome) setOutcome(d.outcome);
     if (d.done) setDone(true);
-    if (d.executed) setExecuted(d.executed);
   }, [fetcher.state, fetcher.data]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, busy]);
+  }, [messages.length, busy, outcome]);
 
   const send = () => {
     const t = text.trim();
@@ -159,152 +170,238 @@ export default function Cancel() {
     fetcher.submit({ intent: "message", session: sessionId, text: t }, { method: "post" });
   };
 
+  const price = `$${account.price.toFixed(account.price % 1 ? 2 : 0)}`;
+
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 grid gap-6 lg:grid-cols-[1fr_320px]">
-      <Card className="flex min-h-[560px] flex-col">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg">
-              {kind === "recovery" ? "Let's fix your payment" : "Before you go"}
-            </CardTitle>
-            <p className="text-sm text-muted-foreground">
-              {agent
-                ? "A quick word with our assistant. Or skip it."
-                : "Assistant unavailable — you can still cancel below."}
-            </p>
+    <div className="relative min-h-screen bg-background">
+      {/* The account page, dimmed behind the dialog (decorative). */}
+      <div
+        aria-hidden="true"
+        className="mx-auto flex w-full max-w-[1040px] flex-col gap-7 px-8 py-7"
+      >
+        <div className="flex items-center justify-between text-[22px] font-semibold">
+          <span className="flex items-center gap-2.5">
+            <KettleIcon className="size-6" /> {MERCHANT.name}
+          </span>
+          <span className="text-[15px] font-normal">{firstName}</span>
+        </div>
+        <h1 className="text-[44px] font-light leading-none">Account</h1>
+        <div className="grid gap-4 md:grid-cols-3">
+          <Ghost label="Plan" value={`${account.planName} · ${price}/mo`} />
+          <Ghost label="Next charge" value={fmtDate(account.nextBilling)} />
+          <Ghost
+            label="Last charge"
+            value={
+              account.lastPayment
+                ? `$${Number(account.lastPayment.amount.value).toFixed(2)} · ${fmtDate(account.lastPayment.time)}`
+                : "—"
+            }
+          />
+        </div>
+        <div className="flex items-center justify-between rounded-[18px] bg-card p-6">
+          <span>Billing through PayPal</span>
+          <span className="rounded-xl border-[1.5px] border-destructive px-5 py-3 text-destructive">
+            Cancel subscription
+          </span>
+        </div>
+      </div>
+
+      {/* Scrim + dialog */}
+      <div className="absolute inset-0 flex items-start justify-center bg-[#12264A]/55 px-4 py-8 sm:py-16">
+        <div
+          role="dialog"
+          aria-labelledby="cancel-title"
+          className="flex w-full max-w-[560px] flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-[var(--shadow-dialog)]"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-[#E1E7EF] px-6 py-5 dark:border-border">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <KettleIcon className="size-[22px]" />
+              </span>
+              <div className="flex flex-col">
+                <strong id="cancel-title" className="text-lg font-medium">
+                  {kind === "recovery" ? "Fix your payment" : `Cancel ${account.planName}`}
+                </strong>
+                <span className="text-[13px] text-muted-foreground">Chat with {MERCHANT.name}</span>
+              </div>
+            </div>
+            <Button asChild variant="outline-soft" size="icon" aria-label="Close">
+              <Link to="/home">
+                <X className="size-4" />
+              </Link>
+            </Button>
           </div>
-          <Button asChild variant="ghost" size="sm">
-            <Link to="/home">
-              <ArrowLeft /> Back
-            </Link>
-          </Button>
-        </CardHeader>
-        <CardContent className="flex flex-1 flex-col gap-4">
+
           <div
-            className="flex-1 space-y-3 overflow-y-auto rounded-md border border-border bg-muted/30 p-4"
+            className="flex max-h-[60vh] flex-col gap-3.5 overflow-y-auto bg-muted px-6 py-5 text-[15px] leading-relaxed"
             aria-live="polite"
           >
-            {messages.map((m, i) => (
-              <div
-                key={i}
-                className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed ${
-                    m.role === "user"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-background border border-border"
-                  }`}
-                >
-                  {m.text}
-                </div>
-              </div>
-            ))}
-            {busy && (
-              <div className="flex justify-start">
-                <div className="rounded-2xl border border-border bg-background px-4 py-2 text-sm text-muted-foreground">
-                  …
-                </div>
-              </div>
+            {!agent && (
+              <Bubble from="assistant">
+                The assistant is offline right now. You can still cancel in one step below.
+              </Bubble>
             )}
+            {messages.map((m, i) => (
+              <Bubble key={i} from={m.role}>
+                {m.text}
+              </Bubble>
+            ))}
+            {busy && <Bubble from="assistant">…</Bubble>}
+            {outcome && <DoneCard outcome={outcome} />}
             <div ref={bottom} />
           </div>
 
-          {done ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3 text-sm">
-              <span>
-                {executed === "cancel"
-                  ? "Your subscription is cancelled."
-                  : "All set — your subscription is updated."}
-              </span>
-              <Button asChild size="sm">
-                <Link to="/home">Back to my subscription</Link>
+          {!done && agent && (
+            <form
+              className="flex gap-2 border-t border-[#E1E7EF] px-6 py-4 dark:border-border"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send();
+              }}
+            >
+              <input
+                className="h-11 flex-1 rounded-xl border border-input bg-card px-4 text-[15px] focus:outline-none focus:ring-2 focus:ring-ring"
+                placeholder="Type a reply…"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                disabled={busy}
+                aria-label="Your message"
+              />
+              <Button type="submit" disabled={busy || !text.trim()} aria-label="Send">
+                <Send />
               </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {agent && (
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    send();
-                  }}
-                >
-                  <input
-                    className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    placeholder="Type a reply…"
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    disabled={busy}
-                    aria-label="Your message"
-                  />
-                  <Button type="submit" disabled={busy || !text.trim()}>
-                    <Send /> Send
-                  </Button>
-                </form>
-              )}
-              {/* Always visible, one step, no model. */}
-              <fetcher.Form
-                method="post"
-                className="flex items-center justify-between gap-3 text-sm text-muted-foreground"
-              >
-                <input type="hidden" name="intent" value="cancel_now" />
-                <input type="hidden" name="session" value={sessionId} />
-                <span>Don&apos;t want to chat?</span>
-                <Button type="submit" variant="outline" size="sm" disabled={busy}>
-                  Just cancel now
-                </Button>
-              </fetcher.Form>
-            </div>
+            </form>
           )}
-        </CardContent>
-      </Card>
 
-      <aside className="space-y-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldCheck className="size-4" /> How this works
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              A fixed policy decides what we can offer you based on your billing history. The
-              assistant can only pick from this list and can&apos;t change the terms.
-            </p>
-            <div>
-              <p className="mb-1 font-medium text-foreground">Available to you</p>
-              <ul className="space-y-1">
-                {policy.allowed.map((r) => (
-                  <li key={r.id} className="flex items-center gap-2">
-                    <span className="size-1.5 rounded-full bg-emerald-500" /> {r.label}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {policy.blocked.length > 0 && (
-              <details>
-                <summary className="cursor-pointer font-medium text-foreground">
-                  Not available ({policy.blocked.length})
-                </summary>
-                <ul className="mt-1 space-y-1">
-                  {policy.blocked.map((b) => (
-                    <li key={b.id}>
-                      <span className="font-mono text-xs">{b.id}</span>: {b.rule}
-                    </li>
-                  ))}
-                </ul>
-              </details>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E1E7EF] px-6 py-4 dark:border-border">
+            {done ? (
+              <>
+                <span className="text-sm text-muted-foreground">
+                  {outcome?.remedyId === "cancel"
+                    ? "Your subscription is cancelled."
+                    : "A confirmation is on its way to your email."}
+                </span>
+                <Button asChild>
+                  <Link to="/home">Close</Link>
+                </Button>
+              </>
+            ) : (
+              <>
+                <details className="text-sm text-muted-foreground">
+                  <summary className="cursor-pointer">Why these options?</summary>
+                  <div className="mt-2 space-y-1.5">
+                    <p>
+                      A fixed policy decides what we can offer from your billing history. The
+                      assistant can only pick from this list and can&apos;t change the terms.
+                    </p>
+                    <ul>
+                      {policy.allowed.map((r) => (
+                        <li key={r.id}>· {r.label}</li>
+                      ))}
+                    </ul>
+                    {policy.blocked.length > 0 && (
+                      <ul className="text-xs">
+                        {policy.blocked.map((b) => (
+                          <li key={b.id}>
+                            <span className="font-mono">{b.id}</span>: {b.rule}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!policy.offerEligible && (
+                      <p>No retention offer this time: {policy.blockers.join("; ")}.</p>
+                    )}
+                  </div>
+                </details>
+                {/* Always visible, one step, no model. */}
+                <fetcher.Form method="post">
+                  <input type="hidden" name="intent" value="cancel_now" />
+                  <input type="hidden" name="session" value={sessionId} />
+                  <Button type="submit" variant="outline-destructive" disabled={busy}>
+                    Just cancel
+                  </Button>
+                </fetcher.Form>
+              </>
             )}
-            {!policy.offerEligible && (
-              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-200">
-                No retention offer this time: {policy.blockers.join("; ")}.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </aside>
+          </div>
+        </div>
+      </div>
     </div>
   );
+}
+
+function Ghost({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-[18px] bg-card p-6">
+      <span className="text-[13px] text-muted-foreground">{label}</span>
+      <strong className="text-[22px] font-medium">{value}</strong>
+    </div>
+  );
+}
+
+function Bubble({ from, children }: { from: "user" | "assistant"; children: React.ReactNode }) {
+  return from === "user" ? (
+    <div className="max-w-[85%] self-end rounded-[18px_18px_6px_18px] bg-primary px-4 py-3 text-primary-foreground">
+      {children}
+    </div>
+  ) : (
+    <div className="max-w-[90%] rounded-[18px_18px_18px_6px] border border-[#E1E7EF] bg-card px-4 py-3 dark:border-border">
+      {children}
+    </div>
+  );
+}
+
+/** The "Done. Here's where things stand." card, from PayPal's post-change state. */
+function DoneCard({ outcome }: { outcome: Outcome }) {
+  const rows: [string, string][] = [];
+  if (outcome.refund)
+    rows.push(["Refund", `$${outcome.refund.amount.toFixed(2)} to your PayPal · 3–5 days`]);
+  rows.push(["Subscription", humanStatus(outcome)]);
+  rows.push([
+    "Next charge",
+    outcome.status === "ACTIVE" && outcome.nextBilling
+      ? `$${outcome.price.toFixed(2)} on ${fmtDate(outcome.nextBilling)}`
+      : outcome.status === "SUSPENDED" && outcome.pauseUntil
+        ? `Resumes ${fmtDate(outcome.pauseUntil)}`
+        : "None",
+  ]);
+  return (
+    <div className="flex flex-col gap-3.5 rounded-[18px] border-[1.5px] border-brand bg-card p-5">
+      <div className="flex items-center gap-2.5 text-[17px] font-medium">
+        <span className="inline-flex size-7 items-center justify-center rounded-full bg-brand text-brand-foreground">
+          <Check className="size-3.5" strokeWidth={2.6} />
+        </span>
+        Done. Here&apos;s where things stand.
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 text-[15px]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="font-medium">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="border-t border-dashed border-border pt-2.5 font-mono text-xs text-muted-foreground">
+        {outcome.refund ? `PayPal refund ${outcome.refund.id} · ` : ""}subscription{" "}
+        {outcome.paypalId} → {outcome.status}
+      </div>
+    </div>
+  );
+}
+
+function humanStatus(o: Outcome): string {
+  switch (o.remedyId) {
+    case "cancel":
+      return `Cancelled ${fmtDate(new Date())}`;
+    case "pause_1":
+    case "pause_2":
+      return `Paused · resumes ${fmtDate(o.pauseUntil)}`;
+    case "downgrade_basic":
+      return `${PLANS.basic.name} · $${o.price.toFixed(2)}/mo`;
+    case "discount_20":
+    case "discount_30":
+      return `Same plan · now $${o.price.toFixed(2)}/mo`;
+    default:
+      return `${o.remedyLabel} · ${o.status}`;
+  }
 }

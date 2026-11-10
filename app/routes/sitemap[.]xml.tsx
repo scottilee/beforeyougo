@@ -3,7 +3,7 @@ import type { Route } from "./+types/sitemap[.]xml";
 // Served at /sitemap.xml. List ONLY publicly-crawlable paths (no auth guard).
 // TODO: per app, extend PUBLIC_PATHS with your public static routes. For public
 // dynamic routes (e.g. "/post/:slug") enumerate them from your data source here.
-const PUBLIC_PATHS = ["/"];
+const PUBLIC_PATHS = ["/", "/pricing"];
 
 export function loader({ request }: Route.LoaderArgs) {
   const origin = new URL(request.url).origin;

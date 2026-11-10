@@ -11,7 +11,7 @@ export const siteConfig = {
   url: "https://beforeyougo.example",
   // Bump when the legal page text changes so visitors can tell what they agreed to.
   legalLastUpdated: "2026-06-23",
-  // Shown on /contact and the legal pages. Placeholder addresses.
+  // Published in /.well-known/security.txt. Placeholder addresses.
   contacts: {
     support: "support@beforeyougo.example",
     privacy: "privacy@beforeyougo.example",

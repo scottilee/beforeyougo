@@ -4,64 +4,72 @@
 /* Tailwind v4: class-based dark mode (was darkMode: ["class"]). */
 @custom-variant dark (&:is(.dark *));
 
-/* Clinical Calm — trustworthy medical: cool desaturated teal, soft cards, airy. */
+/* Kettle & Crumb — cool paper ground, deep navy ink, teal accent, flat white cards.
+   Hex sources: bg #EEF2F6, ink #12264A, ink-soft #3B4D6B, muted #52637F, border #D5DDE8,
+   hairline #E1E7EF, chat ground #F6F8FB, teal #0F6E78, danger #B42318. */
 :root {
-  --background: 192 26% 96%; /* #f3f7f8 */
-  --foreground: 207 21% 19%; /* #26313a ink */
-  --card: 0 0% 100%; /* #ffffff */
-  --card-foreground: 207 21% 19%;
+  --background: 210 31% 95%; /* #EEF2F6 */
+  --foreground: 219 61% 18%; /* #12264A */
+  --card: 0 0% 100%;
+  --card-foreground: 219 61% 18%;
   --popover: 0 0% 100%;
-  --popover-foreground: 207 21% 19%;
-  --primary: 188 55% 41%; /* #2f93a3 teal */
-  --primary-foreground: 0 0% 100%;
-  --secondary: 189 37% 93%; /* #e7f2f4 teal-soft */
-  --secondary-foreground: 188 55% 33%;
-  --muted: 192 26% 96%;
-  --muted-foreground: 209 10% 46%; /* #6a7681 */
-  --accent: 189 37% 93%; /* teal-soft */
-  --accent-foreground: 188 55% 33%;
-  --destructive: 344 54% 62%; /* #d36a86 soft pink/red */
+  --popover-foreground: 219 61% 18%;
+  --primary: 219 61% 18%; /* navy buttons */
+  --primary-foreground: 210 31% 95%;
+  --secondary: 214 30% 91%; /* #E1E7EF */
+  --secondary-foreground: 219 61% 18%;
+  --muted: 216 38% 97%; /* #F6F8FB */
+  --muted-foreground: 217 22% 41%; /* #52637F */
+  --accent: 214 30% 91%;
+  --accent-foreground: 219 61% 18%;
+  --brand: 186 78% 26%; /* #0F6E78 teal */
+  --brand-foreground: 0 0% 100%;
+  --ink-soft: 218 29% 33%; /* #3B4D6B */
+  --destructive: 4 76% 40%; /* #B42318 */
   --destructive-foreground: 0 0% 100%;
-  --success: 160 48% 44%; /* #3aa481 green */
+  --success: 186 78% 26%;
   --success-foreground: 0 0% 100%;
-  --border: 196 26% 92%; /* #e4ecef line */
-  --input: 196 26% 92%;
-  --ring: 188 55% 41%;
-  --radius: 0.875rem;
-  --chart-1: 188 55% 41%; /* teal */
-  --chart-2: 344 54% 62%; /* pink */
-  --chart-3: 160 48% 44%; /* green */
-  --chart-4: 189 37% 80%;
-  --chart-5: 207 21% 35%;
+  --border: 215 29% 87%; /* #D5DDE8 */
+  --input: 215 29% 87%;
+  --ring: 186 78% 26%;
+  --radius: 0.75rem; /* 12px buttons; cards use radius-xl (18px) */
+  --chart-1: 186 78% 26%;
+  --chart-2: 219 61% 18%;
+  --chart-3: 217 22% 41%;
+  --chart-4: 216 35% 72%;
+  --chart-5: 4 76% 40%;
 }
 
 .dark {
-  --background: 203 27% 10%; /* #121a1f */
-  --foreground: 198 26% 93%; /* #e7eef1 */
-  --card: 205 25% 14%; /* #1a242b */
-  --card-foreground: 198 26% 93%;
-  --popover: 205 25% 14%;
-  --popover-foreground: 198 26% 93%;
-  --primary: 188 52% 52%; /* #46b3c4 brighter teal */
-  --primary-foreground: 203 27% 10%;
-  --secondary: 193 45% 16%; /* #16323a teal-soft dark */
-  --secondary-foreground: 188 52% 70%;
-  --muted: 205 25% 14%;
-  --muted-foreground: 204 13% 63%; /* #94a3ad */
-  --accent: 193 45% 16%;
-  --accent-foreground: 188 52% 70%;
-  --destructive: 344 50% 55%;
+  --background: 218 65% 12%; /* #0B1A33 */
+  --foreground: 215 46% 93%; /* #E4EBF5 */
+  --card: 219 61% 18%; /* #12264A */
+  --card-foreground: 215 46% 93%;
+  --popover: 219 61% 18%;
+  --popover-foreground: 215 46% 93%;
+  --primary: 215 46% 93%;
+  --primary-foreground: 219 61% 18%;
+  --secondary: 217 55% 26%; /* #1E3A66 */
+  --secondary-foreground: 215 46% 93%;
+  --muted: 217 55% 26%;
+  --muted-foreground: 216 35% 72%; /* #9FB3D1 */
+  --accent: 217 55% 26%;
+  --accent-foreground: 215 46% 93%;
+  --brand: 186 55% 45%;
+  --brand-foreground: 0 0% 100%;
+  --ink-soft: 216 40% 80%;
+  --destructive: 4 70% 58%;
   --destructive-foreground: 0 0% 100%;
-  --success: 160 51% 52%; /* #46c39a */
-  --success-foreground: 203 27% 10%;
-  --border: 206 20% 21%; /* #2a363f */
-  --input: 206 20% 21%;
-  --ring: 188 52% 52%;
-  --chart-1: 188 52% 52%;
-  --chart-2: 344 50% 62%;
-  --chart-3: 160 51% 52%;
-  --chart-4: 193 30% 45%;
-  --chart-5: 198 26% 75%;
+  --success: 186 55% 45%;
+  --success-foreground: 0 0% 100%;
+  --border: 218 45% 31%; /* #2C4673 */
+  --input: 218 45% 31%;
+  --ring: 186 55% 45%;
+  --chart-1: 186 55% 45%;
+  --chart-2: 215 46% 93%;
+  --chart-3: 216 35% 72%;
+  --chart-4: 217 55% 40%;
+  --chart-5: 4 70% 58%;
 }
 
 /* Map the runtime CSS variables to Tailwind theme tokens (replaces the
@@ -86,6 +94,9 @@
   --color-destructive-foreground: hsl(var(--destructive-foreground));
   --color-success: hsl(var(--success));
   --color-success-foreground: hsl(var(--success-foreground));
+  --color-brand: hsl(var(--brand));
+  --color-brand-foreground: hsl(var(--brand-foreground));
+  --color-ink-soft: hsl(var(--ink-soft));
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -96,7 +107,7 @@
   --color-chart-5: hsl(var(--chart-5));
 
   --font-sans:
-    "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+    "Outfit", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
     "Segoe UI Symbol", "Noto Color Emoji";
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -104,10 +115,12 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 6px);
 
-  /* Soft, low-contrast clinical elevation built on the cool ink color. */
-  --shadow-clinical: 0 8px 24px rgba(38, 49, 58, 0.04);
-  --shadow-clinical-md: 0 12px 36px rgba(38, 49, 58, 0.05);
-  --shadow-clinical-lg: 0 14px 40px rgba(38, 49, 58, 0.06);
+  /* The design is flat; these stay defined (components reference them) but near-zero.
+     --shadow-dialog is the one real shadow: the cancel chat over the account page. */
+  --shadow-clinical: 0 0 0 0 transparent;
+  --shadow-clinical-md: 0 0 0 0 transparent;
+  --shadow-clinical-lg: 0 0 0 0 transparent;
+  --shadow-dialog: 0 40px 100px rgba(10, 20, 40, 0.4);
 }
 
 @layer base {
@@ -116,6 +129,11 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-weight: 400;
+  }
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
   }
   /* Show red border on invalid inputs after user interaction */
   input:user-invalid {

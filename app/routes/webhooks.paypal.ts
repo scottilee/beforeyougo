@@ -107,7 +107,7 @@ async function handlePaymentFailed(subscriptionId: string, userId: string, event
     subject: `Your ${MERCHANT.name} payment didn't go through`,
     type: "other",
     tracking: false,
-    text: `Hi ${user.name ?? "there"},\n\nPayPal couldn't process your latest ${MERCHANT.name} payment. Nothing is lost yet — PayPal will retry automatically, and you can update your payment method in your PayPal account.\n\nIf money is tight right now, our assistant can pause your membership or find another option: ${link}\n\n— ${MERCHANT.name}`,
-    html: `<p>Hi ${user.name ?? "there"},</p><p>PayPal couldn't process your latest ${MERCHANT.name} payment. Nothing is lost yet — PayPal will retry automatically, and you can update your payment method in your PayPal account.</p><p>If money is tight right now, our assistant can pause your membership or find another option:<br><a href="${link}">${link}</a></p><p>— ${MERCHANT.name}</p>`,
+    text: `Hi ${user.name ?? "there"},\n\nPayPal couldn't process your latest ${MERCHANT.name} payment. Nothing is lost yet — PayPal will retry automatically, and you can update your payment method in your PayPal account.\n\nIf money is tight right now, our assistant can pause your subscription or find another option: ${link}\n\n— ${MERCHANT.name}`,
+    html: `<p>Hi ${user.name ?? "there"},</p><p>PayPal couldn't process your latest ${MERCHANT.name} payment. Nothing is lost yet — PayPal will retry automatically, and you can update your payment method in your PayPal account.</p><p>If money is tight right now, our assistant can pause your subscription or find another option:<br><a href="${link}">${link}</a></p><p>— ${MERCHANT.name}</p>`,
   });
 }

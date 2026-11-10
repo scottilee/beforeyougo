@@ -8,12 +8,15 @@ import {
   useRouteLoaderData,
   isRouteErrorResponse,
   data,
+  useMatches,
 } from "react-router";
 import type { LinksFunction, LoaderFunctionArgs } from "react-router";
 import { useContext } from "react";
 import type { Route } from "./+types/root";
 
 import { NavBar } from "~/components/NavBar";
+import { MERCHANT } from "~/lib/retention/plans";
+import { siteConfig } from "~/lib/site-config";
 import { getRole } from "~/lib/retention/queries.server";
 import { ThemeProvider } from "~/components/theme-provider";
 import "./tailwind.css";
@@ -39,7 +42,7 @@ export const links: LinksFunction = () => [
   },
   {
     rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&display=swap",
+    href: "https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap",
   },
 ];
 
@@ -69,6 +72,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const rootData = useRouteLoaderData<typeof loader>("root");
   const userId = rootData?.userId ?? null;
   const role = rootData?.role ?? null;
+  // Routes that draw their own full-screen surface (the cancel dialog) opt out
+  // of the shared nav + footer with `export const handle = { chrome: false }`.
+  const chrome = !useMatches().some(
+    (m) => (m.handle as { chrome?: boolean } | undefined)?.chrome === false,
+  );
   const ENV = rootData?.ENV ?? { SENTRY_DSN: "", POSTHOG_KEY: "", POSTHOG_HOST: "/ingest" };
   // Per-request CSP nonce (server-only; empty on the client, which is fine —
   // React does not re-emit the nonce during hydration). Every inline <script>
@@ -107,25 +115,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
           userId={userId}
         >
           <ThemeProvider defaultTheme="system" storageKey="theme">
-            <NavBar userId={userId} role={role} />
+            {chrome && <NavBar userId={userId} role={role} />}
             {/* Skip-link target. tabIndex=-1 so the anchor jump moves focus here
                 in every browser (Safari ignores non-focusable targets). */}
             <div id="main" tabIndex={-1} className="outline-none">
               {children}
             </div>
-            <footer className="border-t border-border mt-12 py-6 text-sm text-muted-foreground">
-              <div className="max-w-[85rem] w-full mx-auto px-4 sm:px-10 flex flex-wrap gap-4">
-                <Link to="/tos" className="hover:underline">
-                  Terms
-                </Link>
-                <Link to="/privacy" className="hover:underline">
-                  Privacy
-                </Link>
-                <Link to="/contact" className="hover:underline">
-                  Contact
-                </Link>
-              </div>
-            </footer>
+            {chrome && (
+              <footer className="mt-16 bg-primary text-primary-foreground">
+                <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-6 px-6 py-10 text-sm sm:px-8">
+                  <span className="text-base">
+                    {MERCHANT.name} · Fair exits by {siteConfig.name}
+                  </span>
+                  <span className="text-primary-foreground/80">
+                    Demo store · PayPal sandbox · no real charges
+                  </span>
+                </div>
+              </footer>
+            )}
           </ThemeProvider>
         </PostHogProvider>
         <script

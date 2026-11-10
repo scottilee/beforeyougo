@@ -138,6 +138,19 @@ export interface ExecutionResult {
   /** Human-readable confirmation for the chat. */
   summary: string;
   netSaved: number;
+  /** Structured facts for the confirmation card. */
+  outcome: Outcome;
+}
+
+export interface Outcome {
+  remedyId: string;
+  remedyLabel: string;
+  status: string;
+  price: number;
+  nextBilling: string | null;
+  pauseUntil: string | null;
+  refund: { id: string; amount: number } | null;
+  paypalId: string;
 }
 
 /**
@@ -157,6 +170,7 @@ export async function executeRemedy(
   const note = `BeforeYouGo retention (${remedy.id})`;
   let summary: string;
   let pauseUntil: Date | null = null;
+  let refund: Outcome["refund"] = null;
 
   switch (remedy.kind) {
     case "pause": {
@@ -180,6 +194,7 @@ export async function executeRemedy(
       const amount = remedy.params.refundAmount!;
       const captureId = remedy.params.captureId!;
       const r = await refundCapture(captureId, amount, note);
+      refund = { id: r.id, amount };
       summary = `Refund of $${amount.toFixed(2)} issued (PayPal refund ${r.id}, ${r.status}). Subscription unchanged.`;
       break;
     }
@@ -215,6 +230,16 @@ export async function executeRemedy(
     ok ? "success" : "error",
   );
 
+  const outcome: Outcome = {
+    remedyId: remedy.id,
+    remedyLabel: remedy.label,
+    status: after.status,
+    price: after.price,
+    nextBilling: after.status === "ACTIVE" ? after.next_billing_time : null,
+    pauseUntil: pauseUntil ? pauseUntil.toISOString() : null,
+    refund,
+    paypalId: ppId,
+  };
   return {
     ok,
     remedy,
@@ -223,6 +248,7 @@ export async function executeRemedy(
       ? summary
       : `${summary} (PayPal now reports ${after.status} at $${after.price.toFixed(2)}.)`,
     netSaved: saved,
+    outcome,
   };
 }
 

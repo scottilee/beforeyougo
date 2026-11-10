@@ -26,10 +26,10 @@ const scrypt = promisify(scryptCb);
 const SEED_PASSWORD = process.env.SEED_PASSWORD || "Pass1234";
 const APP_URL = process.env.BETTER_AUTH_URL || "http://localhost:5173";
 const PAYPAL = "https://api-m.sandbox.paypal.com";
-const MERCHANT_NAME = "Summit Yoga";
+const MERCHANT_NAME = "Kettle & Crumb";
 const PLANS = {
-  basic: { name: "Summit Yoga Basic", price: 5 },
-  premium: { name: "Summit Yoga Premium", price: 15 },
+  basic: { name: "Kettle & Crumb — One Bag", price: 16 },
+  premium: { name: "Kettle & Crumb — Roaster's Pair", price: 29 },
 };
 
 const PERSONAS = [
@@ -147,7 +147,7 @@ async function ensureCatalog() {
   }
   const product = await pp("POST", "/v1/catalogs/products", {
     name: MERCHANT_NAME,
-    description: "Live and on-demand yoga",
+    description: "Monthly single-origin coffee subscription",
     type: "SERVICE",
     category: "SOFTWARE",
   });
@@ -282,7 +282,7 @@ let failed = false;
 try {
   const plans = await ensureCatalog();
   await upsertUser(pool, auth, {
-    name: "Summit Yoga (merchant)",
+    name: "Kettle & Crumb (merchant)",
     email: process.env.ADMIN_EMAIL || "admin@example.com",
     role: "merchant",
   });

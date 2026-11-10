@@ -24,9 +24,9 @@ export type CancelReason =
 
 export const CANCEL_REASONS: Record<CancelReason, string> = {
   too_expensive: "Too expensive",
-  not_using: "Not using it enough",
-  missing_content: "Missing classes or features",
-  bad_experience: "Something went wrong (billing, bugs, support)",
+  not_using: "Not using it enough (bags piling up)",
+  missing_content: "Not what I expected (roast, variety, grind)",
+  bad_experience: "Something went wrong (a bad bag, shipping, billing)",
   switching: "Switching to something else",
   other: "Other",
 };
@@ -205,14 +205,14 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
     remedy(
       "downgrade_basic",
       "downgrade",
-      "Switch to Basic",
-      `Keep the on-demand library at $${PLANS.basic.price.toFixed(2)}/month; live classes are removed.`,
+      `Switch to ${PLANS.basic.name}`,
+      `Drop to the ${PLANS.basic.name} plan at $${PLANS.basic.price.toFixed(2)}/month: ${PLANS.basic.blurb}`,
       { newPrice: PLANS.basic.price },
       PLANS.basic.price * H,
       (price - PLANS.basic.price) * H,
       ["too_expensive", "not_using"],
     ),
-    input.planKey === "premium" ? null : "already on the Basic plan",
+    input.planKey === "premium" ? null : `already on the ${PLANS.basic.name} plan`,
   );
 
   // --- Refund of the last charge: full within 14 days of the charge, half otherwise ---
@@ -248,7 +248,7 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
       "cancel",
       "cancel",
       "Cancel now",
-      "Cancel immediately. Access continues to the end of the paid period.",
+      "Cancel immediately. Nothing else ships and nothing else is charged.",
       {},
       0,
       0,
