@@ -76,7 +76,7 @@ export default function Index() {
 
       {/* This month's roast */}
       <section className="mx-auto w-full max-w-[1120px] px-6 pb-20 pt-6 sm:px-8">
-        <div className="grid gap-6 rounded-[32px] bg-primary p-7 text-[#E4EBF5] sm:p-14 md:grid-cols-3">
+        <div className="grid gap-6 rounded-[32px] bg-[#12264A] p-7 text-[#E4EBF5] sm:p-14 md:grid-cols-3">
           <div className="flex flex-col gap-3.5">
             <span className="text-[13px] uppercase tracking-[0.14em] text-[#9FB3D1]">
               {MERCHANT.roast.label}
@@ -159,7 +159,7 @@ export default function Index() {
       </section>
 
       {/* Closing CTA (sits directly above the global footer, same navy) */}
-      <section className="bg-primary text-[#E4EBF5]">
+      <section className="bg-[#12264A] text-[#E4EBF5]">
         <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-6 px-6 py-16 sm:px-8">
           <h2 className="text-4xl font-light">Next roast ships Tuesday.</h2>
           <Button

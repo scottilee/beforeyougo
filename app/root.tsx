@@ -122,12 +122,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {children}
             </div>
             {chrome && (
-              <footer className="mt-16 bg-primary text-primary-foreground">
+              <footer className="mt-16 bg-[#12264A] text-[#E4EBF5]">
                 <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-6 px-6 py-10 text-sm sm:px-8">
                   <span className="text-base">
                     {MERCHANT.name} · Fair exits by {siteConfig.name}
                   </span>
-                  <span className="text-primary-foreground/80">
+                  <span className="text-[#E4EBF5]/80">
                     Demo store · PayPal sandbox · no real charges
                   </span>
                 </div>

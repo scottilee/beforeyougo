@@ -171,8 +171,19 @@ export async function executeRemedy(
   let summary: string;
   let pauseUntil: Date | null = null;
   let refund: Outcome["refund"] = null;
+  // Live status first: after a failed payment PayPal has usually SUSPENDED the
+  // subscription, and a price change then also needs a reactivation to bill again.
+  const before = await getSubscription(ppId);
+  const suspended = before.status === "SUSPENDED";
 
   switch (remedy.kind) {
+    case "resume": {
+      if (suspended) await activateSubscription(ppId, note);
+      summary = suspended
+        ? "Subscription reactivated on the same terms. PayPal will retry the payment on the next billing attempt."
+        : "Subscription is active; nothing needed changing.";
+      break;
+    }
     case "pause": {
       const cycles = remedy.params.pauseCycles ?? 1;
       await suspendSubscription(ppId, note);
@@ -184,10 +195,13 @@ export async function executeRemedy(
     case "downgrade": {
       const newPrice = remedy.params.newPrice!;
       await patchPrice(ppId, newPrice);
+      // A recovery price change only helps if billing runs again.
+      if (suspended && session.kind === "recovery") await activateSubscription(ppId, note);
       summary =
         remedy.kind === "discount"
           ? `Price changed to $${newPrice.toFixed(2)}/month for the next ${remedy.params.discountCycles} billing cycles.`
-          : `Switched to Basic pricing: $${newPrice.toFixed(2)}/month from the next billing date.`;
+          : `Switched to ${PLANS.basic.name} pricing: $${newPrice.toFixed(2)}/month from the next billing date.`;
+      if (suspended && session.kind === "recovery") summary += " Billing is active again.";
       break;
     }
     case "refund": {
@@ -215,6 +229,7 @@ export async function executeRemedy(
     discount: Math.abs(after.price - (remedy.params.newPrice ?? -1)) < 0.005,
     downgrade: Math.abs(after.price - (remedy.params.newPrice ?? -1)) < 0.005,
     refund: after.status === "ACTIVE",
+    resume: after.status === "ACTIVE",
     cancel: after.status === "CANCELLED",
   };
   const ok = expected[remedy.kind];

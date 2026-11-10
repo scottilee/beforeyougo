@@ -103,7 +103,20 @@ export default function Merchant() {
               onOpen={(id) => navigate(`/merchant/${id}`)}
             />
           ) : (
-            <div className="h-[460px] animate-pulse rounded-md bg-muted" />
+            <FallbackTable
+              head={["Started", "Subscriber", "Plan", "Reason", "Remedy", "Outcome", "Net saved"]}
+              rows={sessions
+                .slice(0, 10)
+                .map((r) => [
+                  new Date(r.started_at).toLocaleString(),
+                  r.subscriber,
+                  r.plan_key,
+                  r.reason ?? "—",
+                  r.remedy ?? "—",
+                  r.status,
+                  r.net_saved === null ? "" : `$${Number(r.net_saved).toFixed(2)}`,
+                ])}
+            />
           )}
         </CardContent>
       </Card>
@@ -122,7 +135,18 @@ export default function Merchant() {
               rows={webhooks.map((w) => ({ ...w, received_at: String(w.received_at) }))}
             />
           ) : (
-            <div className="h-[300px] animate-pulse rounded-md bg-muted" />
+            <FallbackTable
+              head={["Received", "Event", "Signature", "Simulated", "Subscription"]}
+              rows={webhooks
+                .slice(0, 8)
+                .map((w) => [
+                  new Date(w.received_at).toLocaleString(),
+                  w.event_type,
+                  w.verified ? "verified" : "REJECTED",
+                  w.simulated ? "yes" : "",
+                  w.resource_id ?? "",
+                ])}
+            />
           )}
         </CardContent>
       </Card>
@@ -167,6 +191,43 @@ export default function Merchant() {
           </CardContent>
         </Card>
       )}
+    </div>
+  );
+}
+
+/** Server-rendered stand-in for a grid until it mounts (and for no-JS readers). */
+function FallbackTable({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border text-sm">
+      <table className="w-full">
+        <thead className="bg-muted text-left text-xs uppercase tracking-wide text-muted-foreground">
+          <tr>
+            {head.map((h) => (
+              <th key={h} className="px-3 py-2 font-medium">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td className="px-3 py-3 text-muted-foreground" colSpan={head.length}>
+                Nothing yet.
+              </td>
+            </tr>
+          )}
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-border">
+              {r.map((c, j) => (
+                <td key={j} className="px-3 py-2">
+                  {c}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

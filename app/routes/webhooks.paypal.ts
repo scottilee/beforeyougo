@@ -12,6 +12,7 @@ import { recordDomainAction } from "~/lib/metrics.server";
 import { sendEmail } from "~/lib/notify/email.server";
 import { verifyWebhookSignature, type WebhookEvent } from "~/lib/paypal.server";
 import { MERCHANT } from "~/lib/retention/plans";
+import { decidePolicy } from "~/lib/retention/policy";
 import {
   createSession,
   getOpenSession,
@@ -97,7 +98,8 @@ async function handlePaymentFailed(subscriptionId: string, userId: string, event
     userId,
     subscriptionId,
     kind: "recovery",
-    policy: state.decision,
+    // Recovery has its own remedy set (resume / cheaper price / cancel).
+    policy: decidePolicy({ ...state.input, kind: "recovery" }),
     paypalBefore: { ...snapshot(state.paypal, state.price), webhook_event: event.id },
   });
   const origin = process.env.BETTER_AUTH_URL ?? "http://localhost:5173";

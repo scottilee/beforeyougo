@@ -31,7 +31,7 @@ export const CANCEL_REASONS: Record<CancelReason, string> = {
   other: "Other",
 };
 
-export type RemedyKind = "pause" | "discount" | "downgrade" | "refund" | "cancel";
+export type RemedyKind = "pause" | "discount" | "downgrade" | "refund" | "resume" | "cancel";
 
 export type RemedyId =
   | "pause_1"
@@ -41,6 +41,7 @@ export type RemedyId =
   | "downgrade_basic"
   | "refund_full"
   | "refund_half"
+  | "resume"
   | "cancel";
 
 export interface Remedy {
@@ -86,6 +87,12 @@ export interface PolicyInput {
   offersLast365: number;
   /** Cancel sessions started and abandoned in the last 90 days. */
   abandonedLast90: number;
+  /**
+   * Why the session opened. A failed-payment recovery has its own remedy set:
+   * PayPal has usually SUSPENDED the subscription by then, pausing is moot,
+   * refunding a failed charge is nonsense, and "resume" (reactivate) appears.
+   */
+  kind?: "cancel" | "recovery";
 }
 
 export interface PolicyDecision {
@@ -131,10 +138,13 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
   const allowed: Remedy[] = [];
   const blocked: PolicyDecision["blocked"] = [];
 
+  const recovery = input.kind === "recovery";
+
   // --- Offer eligibility (applies to everything except an immediate cancel) ---
   const eligibilityBlockers: string[] = [];
-  if (input.status !== "ACTIVE") {
-    eligibilityBlockers.push(`subscription is ${input.status}, not ACTIVE`);
+  const okStatus = recovery ? ["ACTIVE", "SUSPENDED"] : ["ACTIVE"];
+  if (!okStatus.includes(input.status)) {
+    eligibilityBlockers.push(`subscription is ${input.status}, not ${okStatus.join(" or ")}`);
   }
   if (input.offersLast365 > 0) {
     eligibilityBlockers.push("already received a retention offer in the last 365 days");
@@ -164,7 +174,7 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
       price * 1,
       ["not_using", "other"],
     ),
-    null,
+    recovery ? "billing is already stopped after the failed payment" : null,
   );
   consider(
     remedy(
@@ -177,7 +187,11 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
       price * 2,
       ["not_using"],
     ),
-    input.tenureDays >= 90 ? null : "2-month pause requires 90 days of tenure",
+    recovery
+      ? "billing is already stopped after the failed payment"
+      : input.tenureDays >= 90
+        ? null
+        : "2-month pause requires 90 days of tenure",
   );
 
   // --- Discount on the current plan: 20% (<90 days) or 30% (>=90 days), 3 cycles ---
@@ -218,7 +232,8 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
   // --- Refund of the last charge: full within 14 days of the charge, half otherwise ---
   const lc = input.lastCharge;
   let refundRule: string | null = null;
-  if (!lc) refundRule = "no completed charge to refund";
+  if (recovery) refundRule = "the latest payment failed; there is nothing new to refund";
+  else if (!lc) refundRule = "no completed charge to refund";
   else if (lc.ageDays > 180)
     refundRule = "last charge is older than PayPal's 180-day refund window";
   else if (input.refundsLast365 > 0) refundRule = "already refunded in the last 365 days";
@@ -240,6 +255,23 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
     );
   } else {
     blocked.push({ id: "refund_full", rule: refundRule! });
+  }
+
+  // --- Resume (recovery only): reactivate on the same terms once payment is fixed.
+  // Costs nothing and is not a retention "offer", so the cool-down doesn't apply.
+  if (recovery) {
+    allowed.push(
+      remedy(
+        "resume",
+        "resume",
+        "Keep the plan and resume billing",
+        "Once the payment method is sorted in PayPal, billing continues on the same terms.",
+        {},
+        price * H,
+        0,
+        ["bad_experience", "other"],
+      ),
+    );
   }
 
   // --- Cancel: always allowed, costs nothing, keeps nothing ---

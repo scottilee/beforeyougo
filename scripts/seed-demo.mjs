@@ -68,6 +68,12 @@ const PERSONAS = [
     plan: "basic",
     note: "abandoned cancellation twice → cancel only",
   },
+  {
+    email: "jonah@example.com",
+    name: "Jonah Reyes",
+    plan: "premium",
+    note: "eligible (bad experience → refund of the last charge)",
+  },
 ];
 
 // --- Better Auth mirror (same as scripts/seed-admin.mjs) ---------------------

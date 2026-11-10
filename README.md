@@ -1,7 +1,5 @@
 # BeforeYouGo
 
-Scaffolded from [rr7-starter](../rr7-starter), an opinionated React Router 8 starter.
-
 ## Stack
 
 - React 19 + React Router 8 (framework mode, fs-routes) with TypeScript
@@ -16,19 +14,6 @@ Scaffolded from [rr7-starter](../rr7-starter), an opinionated React Router 8 sta
   storage, all dormant until their env vars are set
 - Dockerfile with a `/healthz` healthcheck; Docker Sandbox kit (`.sbx/`) for
   running coding agents in isolation
-
-## What's included
-
-- **Auth flow**: login, signup (with live password-strength checklist),
-  logout, forgot/reset password, all backed by Better Auth.
-- **Profile**: update name and email (`app/routes/profile/`).
-- **Home**: an authenticated dashboard gated on a completed profile.
-- **Site plumbing**: contact form with Altcha challenge, privacy/ToS pages,
-  `robots.txt`, `sitemap.xml`, `llms.txt`, `security.txt`.
-- **Seams**: `app/lib/logger.server.ts` (swap for pino/Sentry later),
-  `app/lib/notify/` (email/SMS, console transport by default),
-  `app/auth/auth.ts` (route guards), `app/lib/metrics.server.ts`,
-  `app/lib/storage.server.ts`.
 
 ## Getting started
 
@@ -55,27 +40,10 @@ npm run dev
 - `npm run auth:generate` — regenerate the Better Auth schema SQL
 - `npm run smoke:auth` — plain-Node email + password integration smoke
 
-## Database
+## Accounts
 
-Migrations live under `sqitch/` (`deploy/`, `revert/`, `verify/`, `sqitch.plan`).
-The wrapper at `scripts/sqitch.mjs` connects with `DB_MIGRATE_URL` (the role that
-owns the schema) and runs sqitch from the `sqitch/` directory; the app itself uses
-`DATABASE_URL`, a runtime role with data access only. The `better_auth` change
-creates the Better Auth tables; `appschema` adds the app's own tables, which FK
-to `"user"(id)`. There is no row-level security: every query is scoped to the
-session user in loaders/actions. Add new migrations with
-`cd sqitch && sqitch add <name> -n "..."`.
-
-## Coding agents in a sandbox
-
-`./.sbx/run.sh` starts Claude Code (or `codex`, `shell`) in a Docker Sandbox with
-the app's toolchain, a dev-only `.env` and Postgres already migrated. Provider
-keys stay on the host: add them with `./.sbx/secret.sh`, even to a running
-sandbox. Details: `.sbx/README.md`.
-
-## Relationship to rr7-starter
-
-This app was created with `devcontainer-sync.mjs --init` from rr7-starter. The
-Docker Sandbox kit under `.sbx/` is generated from `.sbx/project.json` by that
-script; re-run it from the rr7-starter checkout after changing the template or
-`project.json`, and don't edit the generated files by hand.
+- priya@example.com, active One Bag subscription, next charge today
+- ava@example.com, Roaster's Pair at $23.20 after her discount
+- noah@example.com, paused until December 10, with Resume on his account page
+- maya@example.com and leo@example.com, the two "cancel only" cases, untouched
+- admin@example.com, the merchant dashboard with Ava's and Noah's sessions and all the webhook deliveries

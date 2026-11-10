@@ -414,6 +414,8 @@ function humanStatus(o: Outcome): string {
     case "pause_1":
     case "pause_2":
       return `Paused · resumes ${fmtDate(o.pauseUntil)}`;
+    case "resume":
+      return `Active again · $${o.price.toFixed(2)}/mo`;
     case "downgrade_basic":
       return `${PLANS.basic.name} · $${o.price.toFixed(2)}/mo`;
     case "discount_20":

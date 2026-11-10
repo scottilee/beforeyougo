@@ -97,3 +97,28 @@ describe("policy engine", () => {
     expect(allowedRemedy(decidePolicy(base), "refund_everything")).toBeNull();
   });
 });
+
+describe("recovery policy (failed payment)", () => {
+  const recovery: PolicyInput = { ...base, kind: "recovery", status: "SUSPENDED" };
+
+  it("suspended after a failed payment: resume, cheaper price, downgrade, cancel — no pause, no refund", () => {
+    const d = decidePolicy(recovery);
+    expect(d.offerEligible).toBe(true);
+    expect(ids(d)).toEqual(["discount_20", "downgrade_basic", "resume", "cancel"]);
+    expect(d.blocked.find((b) => b.id === "pause_1")?.rule).toMatch(/already stopped/);
+    expect(d.blocked.find((b) => b.id === "refund_full")?.rule).toMatch(/nothing new to refund/);
+    const resume = allowedRemedy(d, "resume")!;
+    expect(resume.offerCost).toBe(0);
+    expect(resume.revenueKept).toBe(87);
+  });
+
+  it("recovery still honours the yearly offer cool-down, but resume and cancel remain", () => {
+    const d = decidePolicy({ ...recovery, offersLast365: 1 });
+    expect(d.offerEligible).toBe(false);
+    expect(ids(d)).toEqual(["resume", "cancel"]);
+  });
+
+  it("a cancel attempt on a suspended subscription still only cancels", () => {
+    expect(ids(decidePolicy({ ...base, status: "SUSPENDED" }))).toEqual(["cancel"]);
+  });
+});
