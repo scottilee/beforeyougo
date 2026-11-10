@@ -245,10 +245,20 @@ export async function insertWebhookEvent(opts: {
   payload: unknown;
   note?: string;
 }): Promise<boolean> {
-  // Returns false when the event id was already stored (PayPal retried).
+  // Returns false when the event id was already stored (PayPal retried), so a
+  // retry is never processed twice. Simulated events are the exception for
+  // bookkeeping only: PayPal's simulator reuses ONE event id per type, so a
+  // re-delivery refreshes received_at (the dashboard can see it arrive) while
+  // still returning false (nothing is processed again).
   const r = await pool.query(
     `INSERT INTO webhook_event (id, event_type, verified, simulated, resource_id, payload, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (id) DO ${
+       opts.simulated
+         ? "UPDATE SET received_at = now(), verified = EXCLUDED.verified WHERE webhook_event.simulated"
+         : "NOTHING"
+     }
+     RETURNING (xmax = 0) AS inserted`,
     [
       opts.id,
       opts.eventType,
@@ -259,7 +269,8 @@ export async function insertWebhookEvent(opts: {
       opts.note ?? null,
     ],
   );
-  return (r.rowCount ?? 0) > 0;
+  // xmax = 0 only for a freshly inserted row; an updated (re-delivered) one is not fresh.
+  return Boolean(r.rows[0]?.inserted);
 }
 
 export async function markWebhookProcessed(id: string, note?: string): Promise<void> {

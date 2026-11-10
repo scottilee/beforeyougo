@@ -297,6 +297,32 @@ export interface WebhookEvent {
  * Verify a webhook delivery with PayPal (the documented method for REST webhooks).
  * Returns true only for verification_status SUCCESS. Requires PAYPAL_WEBHOOK_ID.
  */
+/** Event types the merchant may fire from the dashboard (must be ones the webhook subscribes to). */
+export const SIMULATABLE_EVENTS = [
+  "BILLING.SUBSCRIPTION.PAYMENT.FAILED",
+  "BILLING.SUBSCRIPTION.SUSPENDED",
+  "BILLING.SUBSCRIPTION.CANCELLED",
+  "PAYMENT.SALE.COMPLETED",
+] as const;
+export type SimulatableEvent = (typeof SIMULATABLE_EVENTS)[number];
+
+/**
+ * Ask PayPal's webhook simulator to send a signed sample event to our webhook.
+ * PayPal fills in its own sample resource (a subscription that isn't ours), so
+ * the receiver verifies it and files it as simulated without touching anyone.
+ * Returns PayPal's event id so the dashboard can watch for its arrival.
+ */
+export async function simulateWebhookEvent(eventType: SimulatableEvent): Promise<{ id: string }> {
+  const webhookId = process.env.PAYPAL_WEBHOOK_ID;
+  if (!webhookId) throw new Error("PAYPAL_WEBHOOK_ID is not set");
+  return call<{ id: string }>(
+    "POST",
+    "/v1/notifications/simulate-event",
+    { webhook_id: webhookId, event_type: eventType },
+    "simulate_event",
+  );
+}
+
 export async function verifyWebhookSignature(headers: Headers, rawBody: string): Promise<boolean> {
   const webhookId = process.env.PAYPAL_WEBHOOK_ID;
   if (!webhookId) {

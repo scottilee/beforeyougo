@@ -2,6 +2,8 @@
 // saved), the win-back reminders, the raw webhook log and the demo outbox, in
 // AG Grid, plus a reasons-by-outcome chart. Merchant role only.
 import { useEffect, useState } from "react";
+import { useRevalidator, useSearchParams } from "react-router";
+import { Radio } from "lucide-react";
 import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigate, useNavigation, useSubmit } from "react-router";
 
@@ -18,7 +20,13 @@ import {
 } from "~/lib/retention/queries.server";
 import { sendDueWinbacks, sendWhatsNew, sendWinback } from "~/lib/retention/winback.server";
 import { resumeDuePauses } from "~/lib/retention/subscriber.server";
-import { paypalConfigured } from "~/lib/paypal.server";
+import {
+  SIMULATABLE_EVENTS,
+  paypalConfigured,
+  simulateWebhookEvent,
+  type SimulatableEvent,
+} from "~/lib/paypal.server";
+import { logger } from "~/lib/logger.server";
 import { MERCHANT } from "~/lib/retention/plans";
 import { OutboxGrid, SessionsGrid, WebhooksGrid, WinbackGrid } from "~/components/SessionsGrid";
 import { ReasonsChart, type ReasonRow } from "~/components/ReasonsChart";
@@ -113,6 +121,21 @@ export async function action({ request }: ActionFunctionArgs) {
       .slice(0, 300);
     if (note) await sendWhatsNew(new URL(request.url).origin, note);
   }
+  if (form.get("intent") === "simulate_event") {
+    // A real PayPal API call: PayPal signs and delivers a sample event to our
+    // webhook. The dashboard then watches for it to arrive.
+    const type = String(form.get("event_type") ?? "") as SimulatableEvent;
+    if (!SIMULATABLE_EVENTS.includes(type)) return redirect("/merchant");
+    try {
+      const ev = await simulateWebhookEvent(type);
+      // `at` lets the page wait for a delivery NEWER than this click (the simulator
+      // reuses one event id per type, so the id alone proves nothing).
+      return redirect(`/merchant?simulated=${encodeURIComponent(ev.id)}&at=${Date.now()}#webhooks`);
+    } catch (e) {
+      logger.warn("webhook simulation failed", { error: String(e) });
+      return redirect("/merchant?simulated=failed#webhooks");
+    }
+  }
   return redirect("/merchant");
 }
 
@@ -122,6 +145,23 @@ export default function Merchant() {
   const navigate = useNavigate();
   const nav = useNavigation();
   const submit = useSubmit();
+  const [params] = useSearchParams();
+  const revalidator = useRevalidator();
+  // After "Send test event": poll every 2s (up to 60s) until PayPal's delivery lands.
+  const simulatedId = params.get("simulated");
+  const sentAt = Number(params.get("at") ?? 0);
+  const arrived = simulatedId
+    ? webhooks.some((w) => w.id === simulatedId && new Date(w.received_at).getTime() >= sentAt)
+    : false;
+  const [waitedSec, setWaitedSec] = useState(0);
+  useEffect(() => {
+    if (!simulatedId || simulatedId === "failed" || arrived || waitedSec >= 60) return;
+    const t = setTimeout(() => {
+      setWaitedSec((s) => s + 2);
+      if (revalidator.state === "idle") revalidator.revalidate();
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [simulatedId, arrived, waitedSec, revalidator]);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -316,13 +356,57 @@ export default function Merchant() {
 
       <Card>
         <CardHeader>
-          <CardTitle>PayPal webhooks</CardTitle>
+          <CardTitle id="webhooks">PayPal webhooks</CardTitle>
           <CardDescription>
             Every delivery, verified with PayPal&apos;s verify-webhook-signature API before anything
             acts on it.
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <Form
+            method="post"
+            className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted p-4"
+          >
+            <input type="hidden" name="intent" value="simulate_event" />
+            <label className="flex min-w-[240px] flex-1 flex-col gap-1 text-sm">
+              <span className="font-medium">Send a test event from PayPal</span>
+              <span className="text-muted-foreground">
+                PayPal signs and delivers its own sample event. It&apos;s verified like any other
+                and, because the sample subscription isn&apos;t ours, filed as simulated without
+                touching a subscriber.
+              </span>
+              <select
+                name="event_type"
+                defaultValue="BILLING.SUBSCRIPTION.PAYMENT.FAILED"
+                className="mt-1 h-11 rounded-xl border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                {[
+                  "BILLING.SUBSCRIPTION.PAYMENT.FAILED",
+                  "BILLING.SUBSCRIPTION.SUSPENDED",
+                  "BILLING.SUBSCRIPTION.CANCELLED",
+                  "PAYMENT.SALE.COMPLETED",
+                ].map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button type="submit" variant="brand" disabled={nav.state !== "idle"}>
+              <Radio /> Send test event
+            </Button>
+          </Form>
+          {simulatedId && (
+            <p className="mb-3 text-sm" aria-live="polite">
+              {simulatedId === "failed"
+                ? "PayPal didn't accept the simulation request; check PAYPAL_WEBHOOK_ID and the logs."
+                : arrived
+                  ? `Delivered and signature-verified ${Math.max(1, waitedSec)}s after the click: ${simulatedId} is at the top of the grid.`
+                  : waitedSec >= 60
+                    ? `PayPal accepted ${simulatedId} but it hasn't arrived after a minute. Is the tunnel up? PayPal will keep retrying.`
+                    : `PayPal accepted ${simulatedId}; waiting for the signed delivery… ${waitedSec}s`}
+            </p>
+          )}
           {mounted ? (
             <WebhooksGrid
               rows={webhooks.map((w) => ({ ...w, received_at: String(w.received_at) }))}
