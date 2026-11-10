@@ -177,7 +177,7 @@ export async function executeRemedy(
       const cycles = remedy.params.pauseCycles ?? 1;
       await suspendSubscription(ppId, note);
       pauseUntil = new Date(Date.now() + cycles * 30 * DAY);
-      summary = `Subscription paused. Billing resumes automatically on ${pauseUntil.toISOString().slice(0, 10)}.`;
+      summary = `Subscription paused. Billing resumes automatically on ${pauseUntil.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.`;
       break;
     }
     case "discount":

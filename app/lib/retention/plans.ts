@@ -73,6 +73,10 @@ export function paypalPlanId(key: PlanKey): string {
 /** Reverse lookup: which plan key a PayPal plan id belongs to, or null. */
 export function planKeyForPaypalId(id: string): PlanKey | null {
   if (id === process.env.PAYPAL_PLAN_BASIC_ID) return "basic";
+  // Demo-only daily-billing variant of Basic (the seed's failed-payment persona):
+  // same price and features, but bills every day so a sandbox buyer funded with a
+  // small balance produces a REAL payment failure within a day.
+  if (id && id === process.env.PAYPAL_PLAN_BASIC_DAILY_ID) return "basic";
   if (id === process.env.PAYPAL_PLAN_PREMIUM_ID) return "premium";
   return null;
 }

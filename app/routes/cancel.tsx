@@ -14,7 +14,12 @@ import { requireProfile } from "~/auth/auth";
 import { agentConfigured, runAgentTurn, visibleTranscript } from "~/lib/retention/agent.server";
 import { MERCHANT, PLANS } from "~/lib/retention/plans";
 import type { PolicyDecision } from "~/lib/retention/policy";
-import { abandonOpenSessions, createSession, getSession } from "~/lib/retention/queries.server";
+import {
+  abandonOpenSessions,
+  createSession,
+  getOpenSession,
+  getSession,
+} from "~/lib/retention/queries.server";
 import {
   executeRemedy,
   loadSubscriberState,
@@ -23,6 +28,9 @@ import {
 } from "~/lib/retention/subscriber.server";
 import { recordDomainAction } from "~/lib/metrics.server";
 import { fmtDate } from "~/routes/home";
+
+/** An open cancel chat can be resumed for this long after it started. */
+const RESUME_WINDOW_MS = 30 * 60 * 1000;
 
 /** Hide the shared nav + footer: this route is a full-screen dialog surface. */
 export const handle = { chrome: false };
@@ -34,10 +42,20 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const url = new URL(request.url);
   const requested = url.searchParams.get("session");
-  // A recovery session (from the failed-payment webhook) is resumed by id;
-  // otherwise this is a cancel attempt: close any stale one and start fresh.
-  let session = requested ? await getSession(requested, userId) : null;
+  // A recovery session (from the failed-payment webhook) is resumed by id. A
+  // cancel attempt resumes the user's open session if it is recent (a reload
+  // mid-chat must not cost them their offer); an open session older than
+  // RESUME_WINDOW_MS counts as abandoned and a fresh one starts.
+  let session = requested
+    ? await getSession(requested, userId)
+    : await getOpenSession(userId, "cancel");
   if (session && session.status !== "open") session = null;
+  if (
+    session &&
+    !requested &&
+    Date.now() - new Date(session.started_at).getTime() > RESUME_WINDOW_MS
+  )
+    session = null;
   let opening: string[] = [];
   let live = state;
   if (!session) {

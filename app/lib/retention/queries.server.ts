@@ -349,3 +349,28 @@ export async function getRole(userId: string): Promise<"subscriber" | "merchant"
   );
   return r.rows[0].role;
 }
+
+// --- Demo outbox (NOTIFY_EMAIL_TRANSPORT=demo) ---------------------------------------
+
+export interface SentEmailRow {
+  id: string;
+  to_email: string;
+  subject: string;
+  text: string;
+  html: string | null;
+  type: string;
+  created_at: Date;
+}
+
+export async function listSentEmails(limit = 50): Promise<SentEmailRow[]> {
+  const r = await pool.query<SentEmailRow>(
+    `SELECT id, to_email, subject, text, html, type, created_at FROM sent_email ORDER BY created_at DESC LIMIT $1`,
+    [limit],
+  );
+  return r.rows;
+}
+
+export async function getSentEmail(id: string): Promise<SentEmailRow | null> {
+  const r = await pool.query<SentEmailRow>(`SELECT * FROM sent_email WHERE id = $1`, [id]);
+  return r.rows[0] ?? null;
+}

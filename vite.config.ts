@@ -34,6 +34,18 @@ export default defineConfig((config) => ({
     // and there is no different host port to know about.
     host: process.env.DEVCONTAINER === "true",
     ...(process.env.DEV_PORT ? { port: Number(process.env.DEV_PORT) } : {}),
+    // allowedHosts: Vite refuses requests whose Host header it doesn't know (DNS
+    // rebinding guard). PayPal webhooks reach the dev server through a public
+    // tunnel, so in the sandbox accept any *.trycloudflare.com hostname, plus
+    // whatever DEV_ALLOWED_HOSTS lists (comma-separated). Never on the Mac.
+    ...(process.env.DEVCONTAINER === "true"
+      ? {
+          allowedHosts: [
+            ".trycloudflare.com",
+            ...(process.env.DEV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean),
+          ],
+        }
+      : {}),
   },
   resolve: {
     tsconfigPaths: true,

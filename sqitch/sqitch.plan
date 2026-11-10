@@ -6,3 +6,4 @@ appschema [better_auth] 2026-01-02T00:00:00Z Scott Lee <scottlee@kaylolabs.com> 
 better_auth_issuer [better_auth] 2026-08-19T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # account.issuer (Better Auth 1.7): credential sign-in matches issuer = 'local:credential'
 better_auth_issuer_optional [better_auth_issuer] 2026-10-07T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # account.issuer nullable: Better Auth 1.7.3+ no longer writes it
 retention [appschema] 2026-11-10T00:30:00Z Scott Lee <scottlee@kaylolabs.com> # Fair-exit retention: subscription map, sessions, offer ledger, webhook events, profile.role
+demo_outbox [retention] 2026-11-10T02:00:00Z Scott Lee <scottlee@kaylolabs.com> # sent_email: the demo email transport's outbox (shown on the merchant dashboard)

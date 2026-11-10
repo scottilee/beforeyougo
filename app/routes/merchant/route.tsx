@@ -7,7 +7,11 @@ import { useLoaderData, useNavigate } from "react-router";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { requireMerchant } from "~/auth/auth";
 import { HORIZON_CYCLES } from "~/lib/retention/policy";
-import { listSessionsForDashboard, listWebhookEvents } from "~/lib/retention/queries.server";
+import {
+  listSentEmails,
+  listSessionsForDashboard,
+  listWebhookEvents,
+} from "~/lib/retention/queries.server";
 import { resumeDuePauses } from "~/lib/retention/subscriber.server";
 import { paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT } from "~/lib/retention/plans";
@@ -16,7 +20,12 @@ import { SessionsGrid, WebhooksGrid } from "~/components/SessionsGrid";
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireMerchant(request);
   if (paypalConfigured()) await resumeDuePauses().catch(() => 0);
-  const [sessions, webhooks] = await Promise.all([listSessionsForDashboard(), listWebhookEvents()]);
+  const demoMail = (process.env.NOTIFY_EMAIL_TRANSPORT || process.env.NOTIFY_TRANSPORT) === "demo";
+  const [sessions, webhooks, outbox] = await Promise.all([
+    listSessionsForDashboard(),
+    listWebhookEvents(),
+    demoMail ? listSentEmails() : Promise.resolve([]),
+  ]);
   const real = sessions.filter((s) => !s.simulated);
   const completed = real.filter((s) => s.status === "completed");
   const stats = {
@@ -28,11 +37,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
     netSaved: completed.reduce((sum, s) => sum + Number(s.net_saved ?? 0), 0),
     offerCost: completed.reduce((sum, s) => sum + Number(s.offer_cost ?? 0), 0),
   };
-  return data({ sessions, webhooks, stats });
+  return data({ sessions, webhooks, stats, outbox, demoMail });
 }
 
 export default function Merchant() {
-  const { sessions, webhooks, stats } = useLoaderData<typeof loader>();
+  const { sessions, webhooks, stats, outbox, demoMail } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -117,6 +126,47 @@ export default function Merchant() {
           )}
         </CardContent>
       </Card>
+
+      {demoMail && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Outbox</CardTitle>
+            <CardDescription>
+              This demo delivers no real email. Everything the app would have sent to a subscriber
+              lands here.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {outbox.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nothing sent yet.</p>
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                {outbox.map((m) => (
+                  <li
+                    key={m.id}
+                    className="flex flex-wrap items-baseline justify-between gap-2 py-2.5"
+                  >
+                    <span>
+                      <a
+                        href={`/merchant/mail/${m.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium hover:text-brand"
+                      >
+                        {m.subject}
+                      </a>{" "}
+                      <span className="text-muted-foreground">to {m.to_email}</span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      {new Date(m.created_at).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

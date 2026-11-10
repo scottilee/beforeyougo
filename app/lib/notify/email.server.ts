@@ -62,7 +62,7 @@ function transport(): string {
 // without evaluating it, so the build is unaffected.
 if (process.env.NODE_ENV === "production" && transport() === "console") {
   throw new Error(
-    "The console email transport in production drops all mail silently; set NOTIFY_EMAIL_TRANSPORT (or NOTIFY_TRANSPORT) to maileroo.",
+    "The console email transport in production drops all mail silently; set NOTIFY_EMAIL_TRANSPORT (or NOTIFY_TRANSPORT) to maileroo, or to demo to keep mail in the database for the merchant dashboard.",
   );
 }
 
@@ -104,6 +104,12 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
       case "maileroo":
         await sendViaMaileroo(message);
         break;
+      case "demo":
+        // Demo deployments: nothing leaves the building. The message is stored
+        // and shown on the merchant dashboard's outbox, so a sandbox demo with
+        // example.com addresses still lets you read what the subscriber got.
+        await storeDemoEmail(message);
+        break;
       case "console":
         sentEmails.push(message);
         logger.info("email (console transport)", {
@@ -124,6 +130,14 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
     // Email Overview dashboard sees latency + error rate per provider and type.
     recordOutbound("email", provider, outcome, (performance.now() - start) / 1000, message.type);
   }
+}
+
+async function storeDemoEmail(message: EmailMessage): Promise<void> {
+  const { pool } = await import("~/db/db.server");
+  await pool.query(
+    `INSERT INTO sent_email (to_email, subject, text, html, type) VALUES ($1, $2, $3, $4, $5)`,
+    [message.to, message.subject, message.text, message.html ?? null, message.type ?? "other"],
+  );
 }
 
 async function sendViaMaileroo(message: EmailMessage): Promise<void> {

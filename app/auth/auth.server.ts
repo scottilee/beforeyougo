@@ -155,7 +155,9 @@ export const auth = betterAuth({
     enabled: true,
     // Block sign-in until the address is verified — otherwise anyone can
     // register (and squat) an account under someone else's email.
-    requireEmailVerification: true,
+    // DEMO_MODE=1 (hosted demo): verification mail is not delivered (demo transport),
+    // so judges who sign up can log in straight away.
+    requireEmailVerification: process.env.DEMO_MODE !== "1",
     // Native-scrypt hasher (see above) — avoids the slow default JS scrypt.
     password: { hash: hashPassword, verify: verifyPassword },
     // Password reset link, emailed via the notify seam.

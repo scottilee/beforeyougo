@@ -16,7 +16,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 
 import { logger } from "~/lib/logger.server";
-import { CANCEL_REASONS, type CancelReason, type Remedy } from "./policy";
+import {
+  CANCEL_REASONS,
+  netSaved,
+  type CancelReason,
+  type PolicyDecision,
+  type Remedy,
+} from "./policy";
 import { MERCHANT, PLANS } from "./plans";
 import { executeRemedy, type ExecutionResult, type SubscriberState } from "./subscriber.server";
 import { recordOffer, saveTranscript, setSessionReason, type SessionRow } from "./queries.server";
@@ -75,10 +81,15 @@ const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-function systemPrompt(state: SubscriberState, kind: SessionRow["kind"]): string {
-  const { input, decision } = state;
+// The prompt is built from the session's FROZEN policy snapshot, never from a
+// live re-read: presenting an offer writes to the ledger, and a live decision one
+// turn later would tell the model the subscriber "already received an offer".
+function systemPrompt(decision: PolicyDecision, kind: SessionRow["kind"]): string {
+  const { input } = decision;
   const plan = PLANS[input.planKey];
-  const allowed = decision.allowed
+  // Best for the merchant first: the model is told to prefer the first fitting one.
+  const allowed = [...decision.allowed]
+    .sort((a, b) => netSaved(b) - netSaved(a))
     .map((r) => `- ${r.id}: ${r.label} — ${r.description} (fits: ${r.fits.join(", ")})`)
     .join("\n");
   const blocked = decision.blocked.map((b) => `- ${b.id}: ${b.rule}`).join("\n") || "- none";
@@ -100,7 +111,7 @@ Subscriber facts (live from PayPal):
 - Last charge: ${input.lastCharge ? `$${input.lastCharge.amount.toFixed(2)}, ${input.lastCharge.ageDays} days ago` : "none"}
 - Refunds in last year: ${input.refundsLast365}; retention offers in last year: ${input.offersLast365}; abandoned cancel attempts in 90 days: ${input.abandonedLast90}
 
-Allowed remedies (the ONLY things you may offer or execute; the terms are fixed, do not alter them):
+Allowed remedies (the ONLY things you may offer or execute; the terms are fixed, do not alter them). They are listed best-first: offer the FIRST one whose "fits" matches the subscriber's reason.
 ${allowed}
 
 Remedies the policy engine blocked for this subscriber (do not offer, do not mention the rules unless asked):
@@ -142,6 +153,7 @@ export async function runAgentTurn(opts: {
   userText: string | null;
 }): Promise<AgentTurnResult> {
   const { session, state } = opts;
+  const decision = session.policy;
   const messages: Anthropic.MessageParam[] = [...session.transcript];
   if (opts.userText !== null) messages.push({ role: "user", content: opts.userText });
   else if (messages.length === 0) {
@@ -176,7 +188,7 @@ export async function runAgentTurn(opts: {
       system: [
         {
           type: "text",
-          text: systemPrompt(state, session.kind),
+          text: systemPrompt(decision, session.kind),
           cache_control: { type: "ephemeral" },
         },
       ],
@@ -214,7 +226,7 @@ export async function runAgentTurn(opts: {
           content = `Reason recorded: ${CANCEL_REASONS[reason]}.`;
         } else if (block.name === "present_offer") {
           const id = String(input.remedy_id);
-          const remedy = state.decision.allowed.find((r) => r.id === id && r.kind !== "cancel");
+          const remedy = decision.allowed.find((r) => r.id === id && r.kind !== "cancel");
           if (!remedy)
             throw new Error(
               `"${id}" is not an allowed remedy for this subscriber; offer only ids from the allowed list, or cancel.`,
@@ -266,7 +278,7 @@ export async function runAgentTurn(opts: {
         system: [
           {
             type: "text",
-            text: systemPrompt(state, session.kind),
+            text: systemPrompt(decision, session.kind),
             cache_control: { type: "ephemeral" },
           },
         ],

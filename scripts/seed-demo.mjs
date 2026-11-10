@@ -32,6 +32,17 @@ const PLANS = {
   premium: { name: "Kettle & Crumb — Roaster's Pair", price: 29 },
 };
 
+// The fifth persona bills DAILY (same One Bag price) so a sandbox buyer funded with
+// only ~$20 pays the first $16 and fails the next day: a real
+// BILLING.SUBSCRIPTION.PAYMENT.FAILED for the recovery flow. Approve her link with
+// THAT low-balance buyer, not the main one.
+const DAILY_PERSONA = {
+  email: "priya@example.com",
+  name: "Priya Shah",
+  plan: "basic_daily",
+  note: "daily billing — approve with the LOW-BALANCE buyer; tomorrow's charge fails → recovery flow",
+};
+
 const PERSONAS = [
   {
     email: "ava@example.com",
@@ -182,6 +193,33 @@ async function ensureCatalog() {
   return { basic, premium };
 }
 
+/** The daily-billing Basic plan for the failed-payment persona (created once). */
+async function ensureDailyPlan() {
+  if (process.env.PAYPAL_PLAN_BASIC_DAILY_ID) return process.env.PAYPAL_PLAN_BASIC_DAILY_ID;
+  const productId = process.env.PAYPAL_PRODUCT_ID;
+  if (!productId) throw new Error("PAYPAL_PRODUCT_ID missing; run the seed once first");
+  const plan = await pp("POST", "/v1/billing/plans", {
+    product_id: productId,
+    name: `${PLANS.basic.name} (daily, demo)`,
+    status: "ACTIVE",
+    billing_cycles: [
+      {
+        frequency: { interval_unit: "DAY", interval_count: 1 },
+        tenure_type: "REGULAR",
+        sequence: 1,
+        total_cycles: 0,
+        pricing_scheme: {
+          fixed_price: { value: PLANS.basic.price.toFixed(2), currency_code: "USD" },
+        },
+      },
+    ],
+    payment_preferences: { auto_bill_outstanding: true, payment_failure_threshold: 1 },
+  });
+  writeEnvVars({ PAYPAL_PLAN_BASIC_DAILY_ID: plan.id });
+  console.log(`seed-demo: created DAILY plan ${plan.id} (written to .env)`);
+  return plan.id;
+}
+
 async function ensureSubscription(pool, userId, planKey, planId) {
   const existing = await pool.query(
     `SELECT paypal_subscription_id, status FROM subscription WHERE user_id = $1 AND status NOT IN ('CANCELLED','EXPIRED') ORDER BY created_at DESC LIMIT 1`,
@@ -215,7 +253,7 @@ async function ensureSubscription(pool, userId, planKey, planId) {
   });
   await pool.query(
     `INSERT INTO subscription (user_id, paypal_subscription_id, plan_key, status) VALUES ($1, $2, $3, $4)`,
-    [userId, sub.id, planKey, sub.status],
+    [userId, sub.id, planKey === "basic_daily" ? "basic" : planKey, sub.status],
   );
   return {
     id: sub.id,
@@ -303,6 +341,20 @@ try {
     );
     if (sub.status === "APPROVAL_PENDING" && sub.approveUrl)
       pending.push({ ...p, url: sub.approveUrl });
+  }
+  {
+    const dailyPlanId = await ensureDailyPlan();
+    const userId = await upsertUser(pool, auth, {
+      name: DAILY_PERSONA.name,
+      email: DAILY_PERSONA.email,
+      role: "subscriber",
+    });
+    const sub = await ensureSubscription(pool, userId, DAILY_PERSONA.plan, dailyPlanId);
+    console.log(
+      `seed-demo: ${DAILY_PERSONA.name} <${DAILY_PERSONA.email}> daily → PayPal ${sub.id} [${sub.status}] — ${DAILY_PERSONA.note}`,
+    );
+    if (sub.status === "APPROVAL_PENDING" && sub.approveUrl)
+      pending.push({ ...DAILY_PERSONA, url: sub.approveUrl });
   }
   if (pending.length) {
     console.log(
