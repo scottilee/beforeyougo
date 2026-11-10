@@ -22,6 +22,8 @@ import { paypalConfigured } from "~/lib/paypal.server";
 import { MERCHANT } from "~/lib/retention/plans";
 import { OutboxGrid, SessionsGrid, WebhooksGrid, WinbackGrid } from "~/components/SessionsGrid";
 import { ReasonsChart, type ReasonRow } from "~/components/ReasonsChart";
+import { getRules } from "~/lib/retention/policy-settings.server";
+import { Link } from "react-router";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireMerchant(request);
@@ -29,12 +31,21 @@ export async function loader({ request }: LoaderFunctionArgs) {
   // Due win-back reminders go out whenever the dashboard loads (no separate cron).
   await sendDueWinbacks(new URL(request.url).origin).catch(() => 0);
   const demoMail = (process.env.NOTIFY_EMAIL_TRANSPORT || process.env.NOTIFY_TRANSPORT) === "demo";
-  const [sessions, webhooks, outbox, reminders] = await Promise.all([
+  const [sessions, webhooks, outbox, reminders, rules] = await Promise.all([
     listSessionsForDashboard(),
     listWebhookEvents(),
     demoMail ? listSentEmails() : Promise.resolve([]),
     listWinbacks(),
+    getRules(),
   ]);
+  const policy = [
+    `One retention offer per ${rules.offers.cooldownDays} days`,
+    `No offers after ${rules.offers.abandonLimit} abandoned attempts in ${rules.offers.abandonWindowDays} days`,
+    `Discount ${Math.round(rules.discount.shortPct * 100)}% (${Math.round(rules.discount.longPct * 100)}% after ${rules.discount.longTenureDays} days) for ${rules.discount.cycles} cycles`,
+    `Pause ${rules.pause.shortCycles} cycle (${rules.pause.longCycles} after ${rules.pause.longTenureDays} days of tenure)`,
+    `Full refund within ${rules.refund.fullWindowDays} days, ${Math.round(rules.refund.partialRatio * 100)}% after; none past ${rules.refund.maxAgeDays} days or within ${rules.refund.cooldownDays} days of another`,
+    `Net saved is measured over ${rules.horizonCycles} billing cycles`,
+  ];
   const real = sessions.filter((s) => !s.simulated);
   const completed = real.filter((s) => s.status === "completed");
   const isExit = (remedy: string | null) => Boolean(remedy && /cancel$/.test(remedy));
@@ -67,7 +78,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       abandoned: rows.filter((s) => s.status === "abandoned").length,
     };
   });
-  return data({ sessions, webhooks, stats, outbox, demoMail, reminders, chart });
+  return data({ sessions, webhooks, stats, outbox, demoMail, reminders, chart, policy });
 }
 
 /** Merchant actions: send a reminder early, or fire "what's new" to the waiting ones. */
@@ -88,7 +99,7 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function Merchant() {
-  const { sessions, webhooks, stats, outbox, demoMail, reminders, chart } =
+  const { sessions, webhooks, stats, outbox, demoMail, reminders, chart, policy } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const nav = useNavigation();
@@ -125,7 +136,7 @@ export default function Merchant() {
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {tiles.map((t) => (
           <Card key={t.label}>
             <CardContent className="p-4">
@@ -139,18 +150,39 @@ export default function Merchant() {
         ))}
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Why people tried to leave</CardTitle>
-          <CardDescription>
-            Cancel attempts by the reason the subscriber gave, and how each ended. Hover a segment
-            for the count; the sessions table below is the full detail.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ReasonsChart rows={chart} />
-        </CardContent>
-      </Card>
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Why people tried to leave</CardTitle>
+            <CardDescription>
+              Cancel attempts by the reason the subscriber gave, and how each ended. Hover a segment
+              for the count; the sessions table below is the full detail.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ReasonsChart rows={chart} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Policy</CardTitle>
+            <CardDescription>
+              Deterministic rules, enforced in code. The assistant can only pick from what they
+              allow.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <ul className="space-y-1.5 text-ink-soft">
+              {policy.map((line) => (
+                <li key={line}>· {line}</li>
+              ))}
+            </ul>
+            <Button asChild variant="outline-soft" size="sm">
+              <Link to="/merchant/policy">Edit policy</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
 
       <Card>
         <CardHeader>

@@ -52,6 +52,9 @@ export const LIMITS = {
   // script hitting sign-up) would spray mail. max:1 over 2h = one real send per
   // address per 2 hours; the prior link stays valid meanwhile.
   "verify:email": { max: 1, windowSec: 2 * 60 * 60 },
+  // Retention chat turns per user (each one is a model call): plenty for a real
+  // conversation, a wall for a script.
+  chat: { max: 20, windowSec: 600 },
 } as const satisfies Record<string, RateLimitOptions>;
 
 /** The set of known limit keys — the source of truth for getLimit() lookups. */

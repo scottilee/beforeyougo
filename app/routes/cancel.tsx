@@ -5,7 +5,7 @@
 // finishing marks it abandoned (which the guardrails count).
 import { useEffect, useRef, useState } from "react";
 import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
-import { Link, useFetcher, useLoaderData } from "react-router";
+import { Link, useFetcher, useLoaderData, useNavigate } from "react-router";
 import { Check, Send, X } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -76,7 +76,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
     recordDomainAction("retention_start", "success");
   }
   if (session.transcript.length === 0 && agentConfigured()) {
-    const turn = await runAgentTurn({ session, state: live, userText: null });
+    const turn = await runAgentTurn({
+      session,
+      state: live,
+      userText: null,
+      firstName: name.split(" ")[0],
+    });
     opening = turn.texts;
     session.transcript = turn.transcript;
   }
@@ -113,7 +118,7 @@ function publicPolicy(d: PolicyDecision) {
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  const { userId } = await requireProfile(request);
+  const { userId, name } = await requireProfile(request);
   const form = await request.formData();
   const sessionId = String(form.get("session") ?? "");
   const intent = String(form.get("intent") ?? "message");
@@ -151,7 +156,12 @@ export async function action({ request }: ActionFunctionArgs) {
       { error: "The assistant is not configured (APP_ANTHROPIC_API_KEY)." },
       { status: 503 },
     );
-  const turn = await runAgentTurn({ session, state, userText: text });
+  const turn = await runAgentTurn({
+    session,
+    state,
+    userText: text,
+    firstName: name.split(" ")[0],
+  });
   return data({
     texts: turn.texts,
     done: turn.done,
@@ -182,6 +192,23 @@ export default function Cancel() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const inputRef = useRef<HTMLInputElement>(null);
+  // The dialog is the whole page here, so moving focus to the reply box on open
+  // is what a modal would do (no autoFocus attribute: lint flags it, and this
+  // runs after mount instead of at parse time).
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  // Keyboard: Escape closes the dialog (back to the account page), like any modal.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") navigate("/home");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
   const busy = fetcher.state !== "idle" || streaming !== null;
 
   const lastData = useRef<unknown>(null);
@@ -359,6 +386,7 @@ export default function Cancel() {
               <input
                 className="h-11 flex-1 rounded-xl border border-input bg-card px-4 text-[15px] focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder="Type a reply…"
+                ref={inputRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 disabled={busy}

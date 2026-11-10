@@ -41,7 +41,7 @@ const DAY = 24 * 3600 * 1000;
 export function offerWinback(session: SessionRow): WinbackPlan | null {
   if (session.status !== "completed") return null;
   if (!session.remedy || !/^(cancel|refund_.*_cancel)$/.test(session.remedy)) return null;
-  return decideWinback((session.reason as CancelReason | null) ?? null);
+  return decideWinback((session.reason as CancelReason | null) ?? null, session.policy.rules);
 }
 
 /** Record consent: one reminder per session. Returns the existing row when asked twice. */

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_RULES,
   RULES,
   allowedRemedy,
   cheaperPlans,
   decidePolicy,
   decideWinback,
   isExit,
+  mergeRules,
   money,
   netSaved,
   type PolicyInput,
@@ -238,5 +240,39 @@ describe("win-back reminders", () => {
       expect(w.dueInDays).toBe(365);
       expect(w.offer).toEqual({ pct: 0.5, cycles: 1 });
     }
+  });
+});
+
+describe("merchant rule overrides", () => {
+  it("merges known paths within bounds and ignores the rest", () => {
+    const r = mergeRules({
+      "offers.cooldownDays": 30,
+      "refund.maxAgeDays": 400, // above PayPal's 180 → ignored
+      "discount.shortPct": "0.5", // strings from a form are fine
+      "nonsense.path": 9,
+    });
+    expect(r.offers.cooldownDays).toBe(30);
+    expect(r.refund.maxAgeDays).toBe(DEFAULT_RULES.refund.maxAgeDays);
+    expect(r.discount.shortPct).toBe(0.5);
+    expect(mergeRules(null)).toEqual(JSON.parse(JSON.stringify(DEFAULT_RULES)));
+  });
+
+  it("decisions follow the merged rules and record them in the snapshot", () => {
+    const rules = mergeRules({
+      "offers.cooldownDays": 30,
+      "discount.shortPct": 0.5,
+      "pause.shortCycles": 2,
+    });
+    const d = decidePolicy(base, rules);
+    expect(ids(d)).toContain("pause_2");
+    expect(allowedRemedy(d, "discount_50")?.params.newPrice).toBe(14.5);
+    expect(d.rules).toEqual(rules);
+    const blocked = decidePolicy({ ...base, offersLast365: 1 }, rules);
+    expect(blocked.eligibilityBlockers[0]).toMatch(/30 days/);
+  });
+
+  it("win-back timing follows the rules too", () => {
+    const rules = mergeRules({ "winback.price.dueInDays": 60 });
+    expect(decideWinback("too_expensive", rules)?.dueInDays).toBe(60);
   });
 });

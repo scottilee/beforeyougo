@@ -24,7 +24,6 @@ import { logger } from "~/lib/logger.server";
 import { recordDomainAction } from "~/lib/metrics.server";
 import { PLANS, planKeyForPaypalId } from "./plans";
 import {
-  RULES,
   allowedRemedy,
   decidePolicy,
   decideWinback,
@@ -35,8 +34,10 @@ import {
   type PolicyDecision,
   type PolicyInput,
   type Remedy,
+  type Rules,
   type WinbackPlan,
 } from "./policy";
+import { getRules } from "./policy-settings.server";
 import {
   completeSession,
   duePauses,
@@ -83,6 +84,7 @@ async function buildInput(
   row: SubscriptionRow,
   paypal: PayPalSubscription,
   transactions: PayPalTransaction[],
+  rules: Rules,
 ) {
   const planKey = planKeyForPaypalId(paypal.plan_id) ?? row.plan_key;
   const price = await currentPrice(paypal, PLANS[planKey].price);
@@ -98,7 +100,7 @@ async function buildInput(
   const refundsLast365 = transactions.filter(
     (t) =>
       (t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED") &&
-      daysBetween(new Date(t.time), now) <= RULES.refund.cooldownDays,
+      daysBetween(new Date(t.time), now) <= rules.refund.cooldownDays,
   ).length;
   // How much of the last charge is already gone: all of it when PayPal says
   // REFUNDED; for a partial refund, what our own sessions refunded from that
@@ -140,12 +142,14 @@ export async function loadStateForRow(row: SubscriptionRow): Promise<SubscriberS
   const paypal = await getSubscription(row.paypal_subscription_id);
   const since = new Date(new Date(paypal.start_time).getTime() - DAY).toISOString();
   const transactions = await listTransactions(row.paypal_subscription_id, since);
-  const { input, price, planKey } = await buildInput(row, paypal, transactions);
+  // The merchant's current rules (defaults + overrides) decide this session.
+  const rules = await getRules();
+  const { input, price, planKey } = await buildInput(row, paypal, transactions, rules);
   if (paypal.status !== row.status || planKey !== row.plan_key) {
     await updateSubscriptionStatus(row.id, paypal.status);
     row = { ...row, status: paypal.status, plan_key: planKey };
   }
-  return { row, paypal, transactions, input, decision: decidePolicy(input), price };
+  return { row, paypal, transactions, input, decision: decidePolicy(input, rules), price };
 }
 
 export interface ExecutionResult {
@@ -286,7 +290,9 @@ export async function executeRemedy(
     refund,
     paypalId: ppId,
     currency: cur,
-    winback: isExit(remedy) ? decideWinback((session.reason as CancelReason | null) ?? null) : null,
+    winback: isExit(remedy)
+      ? decideWinback((session.reason as CancelReason | null) ?? null, session.policy.rules)
+      : null,
   };
   return {
     ok,

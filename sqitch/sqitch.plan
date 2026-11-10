@@ -8,3 +8,4 @@ better_auth_issuer_optional [better_auth_issuer] 2026-10-07T00:00:00Z Scott Lee 
 retention [appschema] 2026-11-10T00:30:00Z Scott Lee <scottlee@kaylolabs.com> # Fair-exit retention: subscription map, sessions, offer ledger, webhook events, profile.role
 demo_outbox [retention] 2026-11-10T02:00:00Z Scott Lee <scottlee@kaylolabs.com> # sent_email: the demo email transport's outbox (shown on the merchant dashboard)
 winback [demo_outbox] 2026-11-10T06:30:00Z Scott Lee <scottlee@kaylolabs.com> # winback_reminder: opt-in follow-ups after a cancel, with a fixed rejoin offer
+policy_settings [winback] 2026-11-10T08:00:00Z Scott Lee <scottlee@kaylolabs.com> # policy_settings: the merchant's overrides of the retention policy defaults (singleton row)

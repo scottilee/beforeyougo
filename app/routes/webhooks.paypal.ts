@@ -148,7 +148,7 @@ async function handlePaymentFailed(subscriptionId: string, userId: string, event
     subscriptionId,
     kind: "recovery",
     // Recovery has its own remedy set (resume / cheaper price / cancel).
-    policy: decidePolicy({ ...state.input, kind: "recovery" }),
+    policy: decidePolicy({ ...state.input, kind: "recovery" }, state.decision.rules),
     paypalBefore: { ...snapshot(state.paypal, state.price), webhook_event: event.id },
   });
   const origin = process.env.BETTER_AUTH_URL ?? "http://localhost:5173";

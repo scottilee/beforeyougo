@@ -8,13 +8,19 @@
 import type { ActionFunctionArgs } from "react-router";
 
 import { requireProfile } from "~/auth/auth";
+import { consume, rateLimitMessage } from "~/lib/rate-limit.server";
+import { getLimit } from "~/lib/statsig.server";
 import { agentConfigured, runAgentTurn } from "~/lib/retention/agent.server";
 import { getSession } from "~/lib/retention/queries.server";
 import { loadSubscriberState } from "~/lib/retention/subscriber.server";
 import { logger } from "~/lib/logger.server";
 
 export async function action({ request }: ActionFunctionArgs) {
-  const { userId } = await requireProfile(request);
+  const { userId, name } = await requireProfile(request);
+  // Every turn costs model tokens: cap turns per user so a script can't run up the
+  // bill or grind the policy with rapid-fire attempts.
+  const rl = consume("chat", userId, getLimit("chat"));
+  if (!rl.ok) return json400(rateLimitMessage(rl));
   const form = await request.formData();
   const sessionId = String(form.get("session") ?? "");
   const text = String(form.get("text") ?? "")
@@ -37,6 +43,7 @@ export async function action({ request }: ActionFunctionArgs) {
           session,
           state,
           userText: text,
+          firstName: name.split(" ")[0],
           hooks: {
             onText: (delta) => send({ type: "text", delta }),
             onBreak: () => send({ type: "break" }),

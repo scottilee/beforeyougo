@@ -84,8 +84,15 @@ const TOOLS: Anthropic.Tool[] = [
 // The prompt is built from the session's FROZEN policy snapshot, never from a
 // live re-read: presenting an offer writes to the ledger, and a live decision one
 // turn later would tell the model the subscriber "already received an offer".
-function systemPrompt(decision: PolicyDecision, kind: SessionRow["kind"]): string {
+function systemPrompt(
+  decision: PolicyDecision,
+  kind: SessionRow["kind"],
+  firstName?: string | null,
+): string {
   const { input } = decision;
+  const who = firstName?.trim()
+    ? `The subscriber's first name is ${firstName.trim()}; use it once, in your opening line, and not again.`
+    : "You don't know the subscriber's name; don't guess one.";
   const plan = PLANS[input.planKey];
   // Best for the merchant first: the model is told to prefer the first fitting one.
   const allowed = [...decision.allowed]
@@ -107,6 +114,7 @@ function systemPrompt(decision: PolicyDecision, kind: SessionRow["kind"]): strin
   return `You are the subscription assistant for ${MERCHANT.name} (${MERCHANT.tagline}).
 
 ${situation}
+${who}
 
 Subscriber facts (live from PayPal):
 - Plan: ${plan.name} at $${input.currentPrice.toFixed(2)}/month (list price $${plan.price.toFixed(2)}); status ${input.status}
@@ -150,6 +158,15 @@ export interface AgentTurnResult {
  * Run one agent turn. `userText` is appended as a user message (null for the
  * opening turn, where the model speaks first).
  */
+/** Everything the loop touches outside itself — injectable so the fence can be unit-tested with a scripted model. */
+export interface AgentDeps {
+  client: Anthropic;
+  setSessionReason: typeof setSessionReason;
+  recordOffer: typeof recordOffer;
+  saveTranscript: typeof saveTranscript;
+  executeRemedy: typeof executeRemedy;
+}
+
 export interface AgentStreamHooks {
   /** A piece of assistant text as the model produces it. */
   onText?: (delta: string) => void;
@@ -161,9 +178,20 @@ export async function runAgentTurn(opts: {
   session: SessionRow;
   state: SubscriberState;
   userText: string | null;
+  /** Subscriber's first name, used once in the opening line when known. */
+  firstName?: string | null;
   hooks?: AgentStreamHooks;
+  deps?: Partial<AgentDeps>;
 }): Promise<AgentTurnResult> {
   const { session, state, hooks } = opts;
+  const d: AgentDeps = {
+    client: opts.deps?.client ?? client(),
+    setSessionReason,
+    recordOffer,
+    saveTranscript,
+    executeRemedy,
+    ...opts.deps,
+  };
   const decision = session.policy;
   const messages: Anthropic.MessageParam[] = [...session.transcript];
   if (opts.userText !== null) messages.push({ role: "user", content: opts.userText });
@@ -171,7 +199,6 @@ export async function runAgentTurn(opts: {
     messages.push({ role: "user", content: "[The subscriber opened the cancellation flow.]" });
   }
 
-  const anthropic = client();
   const texts: string[] = [];
   let offered: Remedy | null = null;
   let executed: ExecutionResult | null = null;
@@ -196,13 +223,13 @@ export async function runAgentTurn(opts: {
     if (iteration > 0) hooks?.onBreak?.();
     // Streamed so the chat can show words as they arrive; finalMessage() gives the
     // complete message for the tool loop.
-    const stream = anthropic.messages.stream({
+    const stream = d.client.messages.stream({
       model: MODEL,
       max_tokens: 1024,
       system: [
         {
           type: "text",
-          text: systemPrompt(decision, session.kind),
+          text: systemPrompt(decision, session.kind, opts.firstName),
           cache_control: { type: "ephemeral" },
         },
       ],
@@ -237,7 +264,7 @@ export async function runAgentTurn(opts: {
         if (block.name === "set_reason") {
           const reason = String(input.reason) as CancelReason;
           if (!(reason in CANCEL_REASONS)) throw new Error("unknown reason code");
-          await setSessionReason(session.id, reason);
+          await d.setSessionReason(session.id, reason);
           session.reason = reason;
           content = `Reason recorded: ${CANCEL_REASONS[reason]}.`;
         } else if (block.name === "present_offer") {
@@ -253,7 +280,7 @@ export async function runAgentTurn(opts: {
             );
           }
           if (!presentedIds.has(id)) {
-            await recordOffer({
+            await d.recordOffer({
               userId: session.user_id,
               subscriptionId: session.subscription_id,
               sessionId: session.id,
@@ -275,7 +302,7 @@ export async function runAgentTurn(opts: {
               `"${id}" was never presented to the subscriber; present it first and get agreement, or cancel.`,
             );
           }
-          executed = await executeRemedy(session, state.row, id);
+          executed = await d.executeRemedy(session, state.row, id);
           content = executed.ok
             ? `Done. PayPal confirms: ${executed.summary} State now: ${executed.after.status}, $${executed.after.price.toFixed(2)}/month.`
             : `Executed, but PayPal's state differs from what was expected: ${executed.summary}`;
@@ -293,13 +320,13 @@ export async function runAgentTurn(opts: {
     if (executed) {
       // One more model turn so it can phrase the confirmation, then stop.
       hooks?.onBreak?.();
-      const finalStream = anthropic.messages.stream({
+      const finalStream = d.client.messages.stream({
         model: MODEL,
         max_tokens: 512,
         system: [
           {
             type: "text",
-            text: systemPrompt(decision, session.kind),
+            text: systemPrompt(decision, session.kind, opts.firstName),
             cache_control: { type: "ephemeral" },
           },
         ],
@@ -317,7 +344,7 @@ export async function runAgentTurn(opts: {
     }
   }
 
-  await saveTranscript(session.id, messages);
+  await d.saveTranscript(session.id, messages);
   return { texts, offered, executed, done: executed !== null, transcript: messages };
 }
 

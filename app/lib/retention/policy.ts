@@ -20,8 +20,9 @@
 
 import { PLANS, type Plan, type PlanKey } from "./plans";
 
-/** Every tunable in the policy. Change numbers here, never in the agent prompt. */
-export const RULES = {
+/** Every tunable in the policy — the DEFAULTS. A merchant overrides them in
+ * Settings (policy_settings table); decidePolicy() takes the merged result. */
+export const DEFAULT_RULES = {
   horizonCycles: 3,
   offers: {
     /** One retention offer per subscriber per this many days. */
@@ -54,7 +55,229 @@ export const RULES = {
   },
 } as const;
 
-export const HORIZON_CYCLES = RULES.horizonCycles;
+/** The rules as used at runtime (defaults with a merchant's overrides applied). */
+export type Rules = {
+  horizonCycles: number;
+  offers: { cooldownDays: number; abandonLimit: number; abandonWindowDays: number };
+  pause: { shortCycles: number; longCycles: number; longTenureDays: number };
+  discount: { shortPct: number; longPct: number; longTenureDays: number; cycles: number };
+  refund: {
+    fullWindowDays: number;
+    partialRatio: number;
+    maxAgeDays: number;
+    cooldownDays: number;
+    minAmount: number;
+  };
+  winback: {
+    price: { dueInDays: number; pct: number; cycles: number };
+    feature: { dueInDays: number };
+    annual: { dueInDays: number; pct: number; cycles: number };
+  };
+};
+
+/** Back-compat alias: the defaults. */
+export const RULES: Rules = DEFAULT_RULES;
+export const HORIZON_CYCLES = DEFAULT_RULES.horizonCycles;
+
+/**
+ * Every overridable number, as a flat path, with the label and bounds the
+ * merchant settings form uses. mergeRules() accepts only these paths.
+ */
+export const RULE_FIELDS: {
+  path: string;
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+  group: string;
+}[] = [
+  {
+    path: "horizonCycles",
+    label: "Revenue horizon (billing cycles)",
+    min: 1,
+    max: 24,
+    group: "Revenue model",
+  },
+  {
+    path: "offers.cooldownDays",
+    label: "Days between retention offers per subscriber",
+    min: 0,
+    max: 3650,
+    group: "Guardrails",
+  },
+  {
+    path: "offers.abandonLimit",
+    label: "Abandoned cancel attempts that forfeit offers",
+    min: 1,
+    max: 20,
+    group: "Guardrails",
+  },
+  {
+    path: "offers.abandonWindowDays",
+    label: "…within this many days",
+    min: 1,
+    max: 3650,
+    group: "Guardrails",
+  },
+  { path: "pause.shortCycles", label: "Short pause (cycles)", min: 1, max: 12, group: "Pause" },
+  { path: "pause.longCycles", label: "Long pause (cycles)", min: 1, max: 12, group: "Pause" },
+  {
+    path: "pause.longTenureDays",
+    label: "Tenure needed for the long pause (days)",
+    min: 0,
+    max: 3650,
+    group: "Pause",
+  },
+  {
+    path: "discount.shortPct",
+    label: "Discount for newer subscribers (0–1)",
+    min: 0,
+    max: 0.9,
+    step: 0.05,
+    group: "Discount",
+  },
+  {
+    path: "discount.longPct",
+    label: "Discount for long-tenure subscribers (0–1)",
+    min: 0,
+    max: 0.9,
+    step: 0.05,
+    group: "Discount",
+  },
+  {
+    path: "discount.longTenureDays",
+    label: "Tenure for the larger discount (days)",
+    min: 0,
+    max: 3650,
+    group: "Discount",
+  },
+  {
+    path: "discount.cycles",
+    label: "Discount length (cycles)",
+    min: 1,
+    max: 24,
+    group: "Discount",
+  },
+  {
+    path: "refund.fullWindowDays",
+    label: "Full refund if the charge is younger than (days)",
+    min: 0,
+    max: 180,
+    group: "Refund",
+  },
+  {
+    path: "refund.partialRatio",
+    label: "Partial refund ratio (0–1)",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    group: "Refund",
+  },
+  {
+    path: "refund.maxAgeDays",
+    label: "Oldest refundable charge (days, PayPal allows 180)",
+    min: 1,
+    max: 180,
+    group: "Refund",
+  },
+  {
+    path: "refund.cooldownDays",
+    label: "Days between refunds",
+    min: 0,
+    max: 3650,
+    group: "Refund",
+  },
+  {
+    path: "refund.minAmount",
+    label: "Smallest refund worth issuing",
+    min: 0,
+    max: 1000,
+    step: 0.5,
+    group: "Refund",
+  },
+  {
+    path: "winback.price.dueInDays",
+    label: "Price check-in after (days)",
+    min: 1,
+    max: 3650,
+    group: "Win-back",
+  },
+  {
+    path: "winback.price.pct",
+    label: "Price check-in offer (0–1)",
+    min: 0,
+    max: 0.9,
+    step: 0.05,
+    group: "Win-back",
+  },
+  {
+    path: "winback.price.cycles",
+    label: "Price check-in offer length (cycles)",
+    min: 1,
+    max: 24,
+    group: "Win-back",
+  },
+  {
+    path: "winback.feature.dueInDays",
+    label: "What's-new note after (days)",
+    min: 1,
+    max: 3650,
+    group: "Win-back",
+  },
+  {
+    path: "winback.annual.dueInDays",
+    label: "Check-in after (days)",
+    min: 1,
+    max: 3650,
+    group: "Win-back",
+  },
+  {
+    path: "winback.annual.pct",
+    label: "Check-in offer (0–1)",
+    min: 0,
+    max: 0.9,
+    step: 0.05,
+    group: "Win-back",
+  },
+  {
+    path: "winback.annual.cycles",
+    label: "Check-in offer length (cycles)",
+    min: 1,
+    max: 24,
+    group: "Win-back",
+  },
+];
+
+/** Read a flat path ("refund.maxAgeDays") from a rules object. */
+export function ruleValue(rules: Rules, path: string): number {
+  return path
+    .split(".")
+    .reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], rules) as number;
+}
+
+/**
+ * Defaults with a merchant's overrides applied. Pure. Unknown paths and values
+ * outside the field's bounds are ignored, so a bad row can't break the engine.
+ */
+export function mergeRules(overrides: Record<string, unknown> | null | undefined): Rules {
+  const rules = JSON.parse(JSON.stringify(DEFAULT_RULES)) as Rules;
+  if (!overrides) return rules;
+  for (const f of RULE_FIELDS) {
+    const raw = overrides[f.path];
+    const v =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "string" && raw.trim() !== ""
+          ? Number(raw)
+          : NaN;
+    if (!Number.isFinite(v) || v < f.min || v > f.max) continue;
+    const keys = f.path.split(".");
+    let o = rules as unknown as Record<string, unknown>;
+    for (const k of keys.slice(0, -1)) o = o[k] as Record<string, unknown>;
+    o[keys[keys.length - 1]] = v;
+  }
+  return rules;
+}
 
 export type CancelReason =
   "too_expensive" | "not_using" | "missing_content" | "bad_experience" | "switching" | "other";
@@ -146,6 +369,8 @@ export interface PolicyDecision {
   eligibilityBlockers: string[];
   input: PolicyInput;
   horizonCycles: number;
+  /** The rules this decision was made with (defaults + merchant overrides). */
+  rules?: Rules;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -188,8 +413,8 @@ function remedy(
 }
 
 /** Compute the allowed remedies for a subscriber. Pure and total. */
-export function decidePolicy(input: PolicyInput): PolicyDecision {
-  const H = RULES.horizonCycles;
+export function decidePolicy(input: PolicyInput, rules: Rules = DEFAULT_RULES): PolicyDecision {
+  const H = rules.horizonCycles;
   const price = input.currentPrice;
   const cur = input.currency;
   const plan = PLANS[input.planKey];
@@ -205,12 +430,12 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
   }
   if (input.offersLast365 > 0) {
     eligibilityBlockers.push(
-      `already received a retention offer in the last ${RULES.offers.cooldownDays} days`,
+      `already received a retention offer in the last ${rules.offers.cooldownDays} days`,
     );
   }
-  if (input.abandonedLast90 >= RULES.offers.abandonLimit) {
+  if (input.abandonedLast90 >= rules.offers.abandonLimit) {
     eligibilityBlockers.push(
-      `started and abandoned cancellation ${input.abandonedLast90} times in ${RULES.offers.abandonWindowDays} days`,
+      `started and abandoned cancellation ${input.abandonedLast90} times in ${rules.offers.abandonWindowDays} days`,
     );
   }
   const offerEligible = eligibilityBlockers.length === 0;
@@ -223,7 +448,7 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
 
   // --- Pause: short for everyone eligible, long after enough tenure ---
   const pauseBlock = recovery ? "billing is already stopped after the failed payment" : null;
-  const { shortCycles, longCycles, longTenureDays } = RULES.pause;
+  const { shortCycles, longCycles, longTenureDays } = rules.pause;
   consider(
     remedy(
       `pause_${shortCycles}`,
@@ -258,17 +483,17 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
   const basePrice = plan.price;
   const alreadyDiscounted = price < basePrice - 0.001;
   const pct =
-    input.tenureDays >= RULES.discount.longTenureDays
-      ? RULES.discount.longPct
-      : RULES.discount.shortPct;
+    input.tenureDays >= rules.discount.longTenureDays
+      ? rules.discount.longPct
+      : rules.discount.shortPct;
   const discounted = round2(basePrice * (1 - pct));
   consider(
     remedy(
       `discount_${Math.round(pct * 100)}`,
       "discount",
-      `${Math.round(pct * 100)}% off for ${RULES.discount.cycles} cycles`,
-      `Stay on ${plan.name} at ${money(discounted, cur)} per cycle for the next ${RULES.discount.cycles} billing cycles.`,
-      { newPrice: discounted, discountCycles: RULES.discount.cycles },
+      `${Math.round(pct * 100)}% off for ${rules.discount.cycles} cycles`,
+      `Stay on ${plan.name} at ${money(discounted, cur)} per cycle for the next ${rules.discount.cycles} billing cycles.`,
+      { newPrice: discounted, discountCycles: rules.discount.cycles },
       discounted * H,
       (basePrice - discounted) * H,
       ["too_expensive"],
@@ -302,15 +527,15 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
   let refundRule: string | null = null;
   if (recovery) refundRule = "the latest payment failed; there is nothing new to refund";
   else if (!lc) refundRule = "no completed charge to refund";
-  else if (lc.ageDays > RULES.refund.maxAgeDays)
-    refundRule = `last charge is older than PayPal's ${RULES.refund.maxAgeDays}-day refund window`;
+  else if (lc.ageDays > rules.refund.maxAgeDays)
+    refundRule = `last charge is older than PayPal's ${rules.refund.maxAgeDays}-day refund window`;
   else if (input.refundsLast365 > 0)
-    refundRule = `already refunded in the last ${RULES.refund.cooldownDays} days`;
-  else if (refundable < RULES.refund.minAmount)
+    refundRule = `already refunded in the last ${rules.refund.cooldownDays} days`;
+  else if (refundable < rules.refund.minAmount)
     refundRule = `only ${money(refundable, cur)} of that charge is still refundable`;
   if (lc) {
-    const full = lc.ageDays <= RULES.refund.fullWindowDays;
-    const amount = full ? refundable : round2(refundable * RULES.refund.partialRatio);
+    const full = lc.ageDays <= rules.refund.fullWindowDays;
+    const amount = full ? refundable : round2(refundable * rules.refund.partialRatio);
     const partial = lc.refunded > 0 ? " (what's left of it)" : "";
     const base = full ? "refund_full" : "refund_half";
     consider(
@@ -375,7 +600,7 @@ export function decidePolicy(input: PolicyInput): PolicyDecision {
     ),
   );
 
-  return { allowed, blocked, offerEligible, eligibilityBlockers, input, horizonCycles: H };
+  return { allowed, blocked, offerEligible, eligibilityBlockers, input, horizonCycles: H, rules };
 }
 
 /** Find a remedy in a decision, or null when the model picked something not allowed. */
@@ -409,19 +634,22 @@ export interface WinbackPlan {
   offer: { pct: number; cycles: number } | null;
 }
 
-export function decideWinback(reason: CancelReason | null): WinbackPlan | null {
+export function decideWinback(
+  reason: CancelReason | null,
+  rules: Rules = DEFAULT_RULES,
+): WinbackPlan | null {
   switch (reason) {
     case "too_expensive":
       return {
         kind: "price_check_in",
-        dueInDays: RULES.winback.price.dueInDays,
-        prompt: `Want a note in ${Math.round(RULES.winback.price.dueInDays / 30)} months with ${Math.round(RULES.winback.price.pct * 100)}% off your first ${RULES.winback.price.cycles} cycles if you'd like to come back?`,
-        offer: { pct: RULES.winback.price.pct, cycles: RULES.winback.price.cycles },
+        dueInDays: rules.winback.price.dueInDays,
+        prompt: `Want a note in ${Math.round(rules.winback.price.dueInDays / 30)} months with ${Math.round(rules.winback.price.pct * 100)}% off your first ${rules.winback.price.cycles} cycles if you'd like to come back?`,
+        offer: { pct: rules.winback.price.pct, cycles: rules.winback.price.cycles },
       };
     case "missing_content":
       return {
         kind: "feature_update",
-        dueInDays: RULES.winback.feature.dueInDays,
+        dueInDays: rules.winback.feature.dueInDays,
         prompt: `Want one email in about a month with what's new, in case it's what you were missing?`,
         offer: null,
       };
@@ -434,9 +662,9 @@ export function decideWinback(reason: CancelReason | null): WinbackPlan | null {
     case null:
       return {
         kind: "annual_check_in",
-        dueInDays: RULES.winback.annual.dueInDays,
-        prompt: `Want a single check-in email in a year with ${Math.round(RULES.winback.annual.pct * 100)}% off your first cycle back?`,
-        offer: { pct: RULES.winback.annual.pct, cycles: RULES.winback.annual.cycles },
+        dueInDays: rules.winback.annual.dueInDays,
+        prompt: `Want a single check-in email in a year with ${Math.round(rules.winback.annual.pct * 100)}% off your first cycle back?`,
+        offer: { pct: rules.winback.annual.pct, cycles: rules.winback.annual.cycles },
       };
   }
 }
