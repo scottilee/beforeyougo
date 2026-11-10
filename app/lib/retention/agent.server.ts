@@ -293,10 +293,14 @@ export async function runAgentTurn(opts: {
           content = `Offer terms (describe exactly these): ${remedy.label}. ${remedy.description}`;
         } else if (block.name === "execute_remedy") {
           const id = String(input.remedy_id);
-          // Plain cancel never needs a presentation. A refund-and-cancel is fine if
-          // either it or its keep-the-subscription twin was presented.
+          // Plain cancel and resume never need a presentation (neither is an offer:
+          // nothing is given away). A refund-and-cancel is fine if either it or its
+          // keep-the-subscription twin was presented.
           const presented =
-            id === "cancel" || presentedIds.has(id) || presentedIds.has(id.replace(/_cancel$/, ""));
+            id === "cancel" ||
+            id === "resume" ||
+            presentedIds.has(id) ||
+            presentedIds.has(id.replace(/_cancel$/, ""));
           if (!presented) {
             throw new Error(
               `"${id}" was never presented to the subscriber; present it first and get agreement, or cancel.`,

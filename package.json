@@ -38,7 +38,8 @@
     "db:local:down": "node scripts/db-local.mjs down",
     "test:storage": "GARAGE_TEST=1 vitest run --reporter=dot --testTimeout=30000 app/lib/storage.it.test.ts",
     "auth:generate": "node --env-file-if-exists=.env node_modules/.bin/better-auth generate --y --config app/auth/auth.server.ts --output app/auth/_schema.gen.sql",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "eval:agent": "AGENT_EVAL=1 vitest run app/lib/retention/agent.eval.test.ts --reporter=dot --testTimeout=240000"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",

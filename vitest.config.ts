@@ -13,7 +13,7 @@ import { parseEnvFile } from "./scripts/env-file.mjs";
 // --env-file-if-exists at runtime; vitest doesn't, and Vite only exposes VITE_-vars
 // to import.meta.env — so parse it here (no dotenv dep). Existing process.env wins.
 function loadDotenv() {
-  if (!process.env.AUTH_DB_TEST && !process.env.GARAGE_TEST) return;
+  if (!process.env.AUTH_DB_TEST && !process.env.GARAGE_TEST && !process.env.AGENT_EVAL) return;
   if (!existsSync(".env")) return;
   // Same parsing as Node's --env-file (inline `# notes` dropped), so a .env copied
   // from .env.example gives tests the values the app itself would see.

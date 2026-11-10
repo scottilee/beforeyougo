@@ -561,7 +561,8 @@ export function decidePolicy(input: PolicyInput, rules: Rules = DEFAULT_RULES): 
         { refundAmount: amount, captureId: lc.captureId },
         0,
         amount,
-        ["bad_experience", "switching"],
+        // Only a bad experience earns money back on the way out; a switcher gets a clean cancel.
+        ["bad_experience"],
       ),
       refundRule,
     );
