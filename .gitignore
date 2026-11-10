@@ -98,3 +98,6 @@ garage.toml
 
 # Lighthouse CI run output (`npm run lhci` / `seo:check`)
 .lighthouseci/
+
+# Deploy credentials dropped here by hand (Neon URL, GCP key). Never committed or uploaded.
+/.secrets/

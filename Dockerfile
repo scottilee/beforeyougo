@@ -62,4 +62,4 @@ ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
 # Invoke node directly — no `npm run` wrapper between the init process and Node,
 # so SIGTERM/SIGINT reach the server for a clean shutdown. Mirrors `start` in
 # package.json (env file + both OTEL/Sentry preloads).
-CMD ["node", "--env-file-if-exists=.env", "--import", "./instrument.mjs", "--import", "./instrument.server.mjs", "node_modules/.bin/react-router-serve", "./build/server/index.js"]
+CMD ["node", "--env-file-if-exists=.env", "--import", "./instrument.mjs", "--import", "./instrument.server.mjs", "--import", "./scripts/trust-proxy.mjs", "node_modules/.bin/react-router-serve", "./build/server/index.js"]

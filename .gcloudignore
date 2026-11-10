@@ -1,0 +1,3 @@
+# Cloud Build upload: same exclusions as git, plus the local secrets folder.
+#!include:.gitignore
+.secrets/

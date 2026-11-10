@@ -11,7 +11,7 @@
     "env:prod": "node scripts/gen-env-prod.mjs",
     "predev": "node scripts/db-sync-env.mjs",
     "dev": "node --env-file-if-exists=.env --import ./instrument.server.mjs node_modules/.bin/react-router dev",
-    "start": "NODE_ENV=production node --env-file-if-exists=.env --import ./instrument.mjs --import ./instrument.server.mjs node_modules/.bin/react-router-serve ./build/server/index.js",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env --import ./instrument.mjs --import ./instrument.server.mjs --import ./scripts/trust-proxy.mjs node_modules/.bin/react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
