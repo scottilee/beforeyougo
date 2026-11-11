@@ -46,6 +46,11 @@ PAYPAL_CLIENT_ID="${PAYPAL_CLIENT_ID:?set PAYPAL_CLIENT_ID (public id; the secre
 PAYPAL_ENV="${PAYPAL_ENV:-sandbox}"
 IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${REPO}/${SERVICE}"
 SHA="$(git rev-parse --short HEAD 2>/dev/null || date +%s)"
+# Cloud Build uploads the working tree, not the commit: label uncommitted builds
+# honestly (and uniquely, so they never overwrite the commit's own image tag).
+if ! git diff --quiet HEAD -- . 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard -- . 2>/dev/null)" ]; then
+  SHA="${SHA}-dirty-$(date -u +%m%d%H%M)"
+fi
 
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 have_secret() { gcloud secrets describe "$1" --project "$GCP_PROJECT" >/dev/null 2>&1; }

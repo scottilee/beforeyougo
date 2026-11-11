@@ -10,6 +10,7 @@ import { Separator } from "~/components/ui/separator";
 import { redirect } from "react-router";
 import { requireAuth } from "~/auth/auth";
 import { auth, withAuthCookies } from "~/auth/auth.server";
+import { safeNext } from "~/lib/safe-next";
 
 export async function action({ request }: ActionFunctionArgs) {
   await requireAuth(request);
@@ -28,6 +29,9 @@ export async function action({ request }: ActionFunctionArgs) {
     if (!result.ok) {
       return data({ ok: false, intent, msg: result.message }, { status: 400 });
     }
+    // First visit from the hosted demo's sign-up (?next=/pricing): carry on there.
+    const next = safeNext(String(formData.get("next") || ""));
+    if (next) return redirect(next, { headers: result.headers });
     return data({ ok: true, intent, msg: "Name updated" }, { headers: result.headers });
   }
 
@@ -70,11 +74,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
       name: session.user.name ?? "",
       email: session.user.email,
     },
+    next: safeNext(new URL(request.url).searchParams.get("next")),
   });
 }
 
 export default function ProfilePage() {
-  const { profile } = useLoaderData<typeof loader>();
+  const { profile, next } = useLoaderData<typeof loader>();
   const navigation = useNavigation();
   const actionResult = useActionData<typeof action>();
 
@@ -110,6 +115,7 @@ export default function ProfilePage() {
         <p className="text-sm text-muted-foreground mb-4">Update your profile</p>
         <Form method="post">
           <input type="hidden" name="intent" value="update-name" />
+          {next && <input type="hidden" name="next" value={next} />}
           <div className="grid w-full items-center gap-4">
             <div className="flex flex-col space-y-1.5">
               <Label htmlFor="name">Name</Label>

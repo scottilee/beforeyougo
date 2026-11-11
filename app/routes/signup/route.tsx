@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { data, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { data, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 import { AltchaField } from "~/components/AltchaField";
@@ -127,6 +127,13 @@ export async function action({ request }: ActionFunctionArgs) {
       { ok: false, errors: { email: message } as Record<string, string>, altchaRequired },
       { status: 400 },
     );
+  }
+
+  // Hosted demo (DEMO_MODE=1): verification is off and mail is never delivered, so
+  // sign-up has ALREADY signed the user in. Send them to pick a name and then on to
+  // pricing, not to a "check your email" screen for an email that never comes.
+  if (process.env.DEMO_MODE === "1") {
+    return redirect("/profile?next=/pricing", { headers: result.headers });
   }
 
   // requireEmailVerification means sign-up does NOT establish a session; the
