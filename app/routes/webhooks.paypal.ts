@@ -3,6 +3,7 @@
 // idempotent), and then acted on:
 //   BILLING.SUBSCRIPTION.PAYMENT.FAILED -> open a recovery session + email + banner
 //   BILLING.SUBSCRIPTION.*              -> mirror the new status
+//   PAYMENT.SALE.COMPLETED              -> end a discount whose cycles are used up
 // Events whose subscription we don't know (the sandbox simulator sends canned
 // payloads) are stored as `simulated` and never shown as real outcomes.
 import type { ActionFunctionArgs } from "react-router";
@@ -23,7 +24,7 @@ import {
   updateSubscriptionStatus,
   upsertSubscription,
 } from "~/lib/retention/queries.server";
-import { loadStateForRow, snapshot } from "~/lib/retention/subscriber.server";
+import { loadStateForRow, restoreDiscountIfDue, snapshot } from "~/lib/retention/subscriber.server";
 import { pool } from "~/db/db.server";
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -83,6 +84,10 @@ export async function action({ request }: ActionFunctionArgs) {
     } else if (event.event_type.startsWith("BILLING.SUBSCRIPTION.")) {
       const status = String(event.resource?.status ?? "");
       if (status) await updateSubscriptionStatus(row.id, status);
+    } else if (event.event_type === "PAYMENT.SALE.COMPLETED") {
+      // A charge went through: if it was the last discounted cycle, the regular
+      // price goes back now (the cycle count is read from PayPal, not the event).
+      await restoreDiscountIfDue(row);
     }
     await markWebhookProcessed(event.id, "processed");
   } catch (e) {

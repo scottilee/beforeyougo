@@ -312,7 +312,7 @@ export interface Remedy {
     newPrice?: number;
     /** Plan the subscription moves to (downgrade). */
     targetPlan?: PlanKey;
-    /** Cycles the discounted price applies for (then the agent's job is done; restoring is a merchant policy). */
+    /** Cycles the discounted price applies for; the app restores the regular price after them. */
     discountCycles?: number;
     /** Refund amount in the subscription's currency. */
     refundAmount?: number;

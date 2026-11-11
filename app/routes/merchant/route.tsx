@@ -19,7 +19,7 @@ import {
   listWinbacks,
 } from "~/lib/retention/queries.server";
 import { sendDueWinbacks, sendWhatsNew, sendWinback } from "~/lib/retention/winback.server";
-import { resumeDuePauses } from "~/lib/retention/subscriber.server";
+import { restoreDueDiscounts, resumeDuePauses } from "~/lib/retention/subscriber.server";
 import {
   SIMULATABLE_EVENTS,
   paypalConfigured,
@@ -35,7 +35,10 @@ import { Link } from "react-router";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireMerchant(request);
-  if (paypalConfigured()) await resumeDuePauses().catch(() => 0);
+  if (paypalConfigured()) {
+    await resumeDuePauses().catch(() => 0);
+    await restoreDueDiscounts().catch(() => 0);
+  }
   // Due win-back reminders go out whenever the dashboard loads (no separate cron).
   await sendDueWinbacks(new URL(request.url).origin).catch(() => 0);
   // The Outbox shows stored mail: the demo transport in hosted demos, and the

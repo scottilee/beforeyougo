@@ -10,6 +10,7 @@ import { requireProfile } from "~/auth/auth";
 import {
   paypalConfigured,
   activateSubscription,
+  cyclesCompleted,
   getSubscription,
   paypalBuyerAutopayUrl,
 } from "~/lib/paypal.server";
@@ -23,6 +24,7 @@ import {
 import {
   executeRemedy,
   loadSubscriberState,
+  restoreDueDiscounts,
   resumeDuePauses,
   snapshot,
 } from "~/lib/retention/subscriber.server";
@@ -35,7 +37,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   if (!paypalConfigured())
     return data({ name, configured: false as const, state: null, recovery: null, winback: null });
   await resumeDuePauses().catch(() => 0);
+  await restoreDueDiscounts().catch(() => 0);
   const state = await loadSubscriberState(userId);
+  const until = state?.row.discount_until_cycle ?? null;
   const recovery = state ? await getOpenSession(userId, "recovery") : null;
   // After a one-step cancel: the win-back reminder this subscriber may opt into.
   const url = new URL(request.url);
@@ -54,6 +58,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
       nextBilling: state.paypal.billing_info?.next_billing_time ?? null,
       lastPayment: state.paypal.billing_info?.last_payment ?? null,
       pauseUntil: state.row.pause_until,
+      // A running discount: how many more charges at this price, then what.
+      discount:
+        until !== null
+          ? {
+              chargesLeft: Math.max(0, until - cyclesCompleted(state.paypal)),
+              regularPrice: Number(state.row.discount_restore_price),
+            }
+          : null,
       tenureDays: state.input.tenureDays,
       totalPaid: state.input.totalPaid,
       paypalId: state.row.paypal_subscription_id,
@@ -194,8 +206,12 @@ export default function Home() {
           <div className="grid gap-4 md:grid-cols-3">
             <Stat
               label="Plan"
-              value={`${state.plan.name} · $${state.price.toFixed(state.price % 1 ? 2 : 0)}/mo`}
-              sub={statusLine(state.status)}
+              value={`${state.plan.name} · ${usd(state.price)}/mo`}
+              sub={
+                state.status === "ACTIVE" && state.discount && state.discount.chargesLeft > 0
+                  ? `${state.discount.chargesLeft} more ${state.discount.chargesLeft === 1 ? "charge" : "charges"} at this price, then ${usd(state.discount.regularPrice)}/mo`
+                  : statusLine(state.status)
+              }
             />
             <Stat
               label={state.status === "SUSPENDED" ? "Paused until" : "Next charge"}
@@ -288,6 +304,11 @@ export default function Home() {
       )}
     </div>
   );
+}
+
+/** Whole dollars when the price is whole ($29), cents otherwise ($23.20). */
+function usd(n: number): string {
+  return `${n.toFixed(n % 1 ? 2 : 0)}`;
 }
 
 function statusLine(status: string): string {

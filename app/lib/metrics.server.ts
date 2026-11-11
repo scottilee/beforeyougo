@@ -241,6 +241,8 @@ export type DomainAction =
   | "retention_remedy"
   | "retention_cancel"
   | "webhook_receive"
+  // A discount's cycles ran out and the regular price was restored on PayPal.
+  | "discount_restore"
   // Win-back reminders: scheduled (opt-in), sent, redeemed on a new subscription.
   | "winback_schedule"
   | "winback_send"

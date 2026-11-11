@@ -2,7 +2,7 @@
 // `npm run test:db` (needs the local Postgres + migrations). No PayPal, no model:
 // this covers what the queries and the policy inputs do with real rows —
 // abandonment counting, the offer cool-down, completion, win-back scheduling,
-// webhook idempotency and the merchant's policy overrides.
+// webhook idempotency, the merchant's policy overrides and the discount timer.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -218,5 +218,31 @@ gated("retention flow (database)", async () => {
     );
     await settings.resetOverrides();
     expect(await settings.getRules()).toEqual(mergeRules(null));
+  });
+
+  it("the discount timer: first restore price wins, checks are claimed once per window, clear ends it", async () => {
+    const mine = async () => (await q.getSubscriptionByPaypalId(paypalId))!;
+    await q.setDiscountSchedule(paypalId, { restorePrice: 29, currency: "USD", untilCycle: 4 });
+    // A second discount on top keeps the regular price to go back to.
+    await q.setDiscountSchedule(paypalId, { restorePrice: 23.2, currency: "USD", untilCycle: 6 });
+    const s = await mine();
+    expect(s.discount_restore_price).toBe("29.00");
+    expect(s.discount_until_cycle).toBe(6);
+
+    const claimed = (await q.claimDiscountChecks(15)).filter((r) => r.id === subId);
+    expect(claimed).toHaveLength(1);
+    // Within the window nobody re-checks it; a zero-minute window does.
+    expect((await q.claimDiscountChecks(15)).some((r) => r.id === subId)).toBe(false);
+    await pool.query(
+      `UPDATE subscription SET discount_checked_at = now() - interval '1 minute' WHERE id = $1`,
+      [subId],
+    );
+    expect((await q.claimDiscountChecks(0)).some((r) => r.id === subId)).toBe(true);
+
+    await q.clearDiscountSchedule(paypalId);
+    const cleared = await mine();
+    expect(cleared.discount_until_cycle).toBeNull();
+    expect(cleared.discount_restore_price).toBeNull();
+    expect((await q.claimDiscountChecks(0)).some((r) => r.id === subId)).toBe(false);
   });
 });

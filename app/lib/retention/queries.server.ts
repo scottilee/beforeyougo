@@ -13,6 +13,12 @@ export interface SubscriptionRow {
   plan_key: PlanKey;
   status: string;
   pause_until: Date | null;
+  /** Price to go back to when the discount ends (pg numeric arrives as a string). */
+  discount_restore_price: string | null;
+  discount_currency: string | null;
+  /** Restore once PayPal's completed billing cycles reach this number. */
+  discount_until_cycle: number | null;
+  discount_checked_at: Date | null;
   created_at: Date;
 }
 
@@ -92,6 +98,60 @@ export async function updateSubscriptionStatus(
 export async function duePauses(): Promise<SubscriptionRow[]> {
   const r = await pool.query<SubscriptionRow>(
     `SELECT * FROM subscription WHERE pause_until IS NOT NULL AND pause_until <= now()`,
+  );
+  return r.rows;
+}
+
+// --- Discount timer ---------------------------------------------------------------
+//
+// PayPal keeps a price override forever, so the app ends discounts itself: a
+// discount records the price to restore and the billing cycle after which to do
+// it; restoreDueDiscounts() / restoreDiscountIfDue() in subscriber.server.ts act on it.
+
+/**
+ * Start the timer for a discount on this PayPal subscription. An existing
+ * restore price is kept, so a second discount never "restores" to the first
+ * discounted price; the end cycle is the new one.
+ */
+export async function setDiscountSchedule(
+  paypalId: string,
+  s: { restorePrice: number; currency: string; untilCycle: number },
+): Promise<void> {
+  await pool.query(
+    `UPDATE subscription
+        SET discount_restore_price = COALESCE(discount_restore_price, $2),
+            discount_currency = COALESCE(discount_currency, $3),
+            discount_until_cycle = $4,
+            discount_checked_at = NULL,
+            updated_at = now()
+      WHERE paypal_subscription_id = $1`,
+    [paypalId, s.restorePrice, s.currency, s.untilCycle],
+  );
+}
+
+/** The discount is over, replaced by a downgrade, or the subscription ended. */
+export async function clearDiscountSchedule(paypalId: string): Promise<void> {
+  await pool.query(
+    `UPDATE subscription
+        SET discount_restore_price = NULL, discount_currency = NULL,
+            discount_until_cycle = NULL, discount_checked_at = NULL, updated_at = now()
+      WHERE paypal_subscription_id = $1 AND discount_until_cycle IS NOT NULL`,
+    [paypalId],
+  );
+}
+
+/**
+ * Claim the discounted subscriptions not checked against PayPal in the last
+ * `minutes`, stamping them in the same statement so concurrent page loads
+ * never check the same one twice.
+ */
+export async function claimDiscountChecks(minutes = 15): Promise<SubscriptionRow[]> {
+  const r = await pool.query<SubscriptionRow>(
+    `UPDATE subscription SET discount_checked_at = now()
+      WHERE discount_until_cycle IS NOT NULL
+        AND (discount_checked_at IS NULL OR discount_checked_at < now() - make_interval(mins => $1))
+      RETURNING *`,
+    [minutes],
   );
   return r.rows;
 }

@@ -4,6 +4,9 @@
 //   executeRemedy()        a remedy id (from the policy's allowed list ONLY) -> real
 //                          PayPal call(s) -> re-read state -> persist the outcome
 //   resumeDuePauses()      the app-owned timer PayPal lacks for paused subscriptions
+//   restoreDueDiscounts()  the same for discounts: PayPal keeps a price override
+//                          forever, so after the discounted cycles the app puts
+//                          the regular price back
 //
 // Nothing here trusts the model: executeRemedy re-derives the decision from the
 // session's stored policy snapshot and refuses any id that is not in `allowed`.
@@ -12,6 +15,7 @@ import {
   activateSubscription,
   cancelSubscription,
   currentPrice,
+  cyclesCompleted,
   getSubscription,
   listTransactions,
   patchPrice,
@@ -39,12 +43,15 @@ import {
 } from "./policy";
 import { getRules } from "./policy-settings.server";
 import {
+  claimDiscountChecks,
+  clearDiscountSchedule,
   completeSession,
   duePauses,
   getSubscriptionForUser,
   ledgerCounts,
   markOfferAccepted,
   ourRefundsForCapture,
+  setDiscountSchedule,
   updateSubscriptionStatus,
   type SessionRow,
   type SubscriptionRow,
@@ -201,6 +208,11 @@ export async function executeRemedy(
   const cur = session.policy.input.currency ?? DEFAULT_CURRENCY;
   const before = await getSubscription(ppId);
   const suspended = before.status === "SUSPENDED";
+  // The price a discount ends at: what the subscriber pays right now.
+  const priceBefore = await currentPrice(
+    before,
+    PLANS[planKeyForPaypalId(before.plan_id) ?? row.plan_key].price,
+  );
 
   switch (remedy.kind) {
     case "resume": {
@@ -226,7 +238,7 @@ export async function executeRemedy(
       const target = remedy.params.targetPlan ? PLANS[remedy.params.targetPlan].name : null;
       summary =
         remedy.kind === "discount"
-          ? `Price changed to ${money(newPrice, cur)} per cycle for the next ${remedy.params.discountCycles} billing cycles.`
+          ? `Price changed to ${money(newPrice, cur)} per cycle for the next ${remedy.params.discountCycles} billing cycles, then back to ${money(priceBefore, cur)}.`
           : `Switched to ${target ?? "the cheaper plan"}: ${money(newPrice, cur)} per cycle from the next billing date.`;
       if (suspended && session.kind === "recovery") summary += " Billing is active again.";
       break;
@@ -272,6 +284,19 @@ export async function executeRemedy(
     logger.warn("remedy executed but PayPal state did not match", { remedy: remedy.id, after });
 
   await updateSubscriptionStatus(row.id, paypal.status, pauseUntil);
+  // Start the timer that ends a discount: the next `discountCycles` charges are
+  // discounted, so the regular price returns once PayPal has run that many more
+  // cycles. A downgrade's new price is permanent, and an exit ends everything.
+  const discountCycles = remedy.params.discountCycles ?? 0;
+  if (ok && remedy.kind === "discount" && discountCycles > 0) {
+    await setDiscountSchedule(ppId, {
+      restorePrice: priceBefore,
+      currency: cur,
+      untilCycle: cyclesCompleted(before) + discountCycles,
+    });
+  } else if (ok && (remedy.kind === "downgrade" || isExit(remedy))) {
+    await clearDiscountSchedule(ppId);
+  }
   const saved = netSaved(remedy);
   await completeSession({ id: session.id, remedy, paypalAfter: after, netSaved: saved });
   if (!isExit(remedy)) await markOfferAccepted(session.id, remedy.id);
@@ -304,6 +329,65 @@ export async function executeRemedy(
     netSaved: saved,
     outcome,
   };
+}
+
+/**
+ * End one subscription's discount if its cycles are used up: put the restore
+ * price back on PayPal, confirm it from PayPal, then clear the timer. The
+ * cycle count always comes from PayPal, so calling this early (or from an
+ * unexpected webhook) only ever checks; it never restores ahead of time.
+ */
+export async function restoreDiscountIfDue(
+  row: SubscriptionRow,
+): Promise<"restored" | "pending" | "cleared"> {
+  if (row.discount_until_cycle === null || row.discount_restore_price === null) return "cleared";
+  const ppId = row.paypal_subscription_id;
+  const paypal = await getSubscription(ppId);
+  if (paypal.status === "CANCELLED" || paypal.status === "EXPIRED") {
+    await clearDiscountSchedule(ppId);
+    return "cleared";
+  }
+  if (cyclesCompleted(paypal) < row.discount_until_cycle) return "pending";
+
+  const price = Number(row.discount_restore_price);
+  const currency = row.discount_currency ?? DEFAULT_CURRENCY;
+  await patchPrice(ppId, price, currency);
+  const after = await getSubscription(ppId);
+  const planKey = planKeyForPaypalId(after.plan_id) ?? row.plan_key;
+  const now = await currentPrice(after, PLANS[planKey].price);
+  if (Math.abs(now - price) >= 0.005) {
+    recordDomainAction("discount_restore", "error");
+    // Keep the timer so the next check tries again.
+    throw new Error(
+      `PayPal reports ${money(now, currency)} after restoring ${money(price, currency)}`,
+    );
+  }
+  await clearDiscountSchedule(ppId);
+  recordDomainAction("discount_restore", "success");
+  logger.info("discount ended, regular price restored", {
+    subscription: ppId,
+    price: money(price, currency),
+    cyclesCompleted: cyclesCompleted(paypal),
+  });
+  return "restored";
+}
+
+/**
+ * Check every discounted subscription not checked in the last 15 minutes and
+ * restore the ones whose discount is over. Runs on account and dashboard loads
+ * and, per subscription, on each PAYMENT.SALE.COMPLETED webhook. Returns how
+ * many were restored.
+ */
+export async function restoreDueDiscounts(): Promise<number> {
+  let n = 0;
+  for (const row of await claimDiscountChecks()) {
+    try {
+      if ((await restoreDiscountIfDue(row)) === "restored") n += 1;
+    } catch (e) {
+      logger.error("discount restore failed", { subscription: row.id, error: e });
+    }
+  }
+  return n;
 }
 
 /** Reactivate every subscription whose pause has elapsed. Returns how many resumed. */

@@ -31,6 +31,7 @@ import {
   getWinbackForSession,
   markWinback,
   scheduledWinbacks,
+  setDiscountSchedule,
   type SessionRow,
   type WinbackRow,
 } from "./queries.server";
@@ -173,11 +174,18 @@ export async function redeemWinback(
     } else refunded = 0;
   }
 
-  // 2. Further cycles: a price override (the merchant restores list price later).
+  // 2. Further cycles: a price override, ended by the app's discount timer once
+  //    PayPal has run `cycles` cycles on this new subscription (the first charge
+  //    at approval is cycle 1), when the list price comes back.
   let newPrice: number | null = null;
   if (cycles > 1) {
     newPrice = round(plan.price * (1 - pct));
     await patchPrice(paypal.id, newPrice, currency);
+    await setDiscountSchedule(paypal.id, {
+      restorePrice: plan.price,
+      currency,
+      untilCycle: cycles,
+    });
   }
 
   await markWinback(row.id, "redeemed");

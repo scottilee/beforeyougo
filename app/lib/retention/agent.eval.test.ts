@@ -209,6 +209,10 @@ const row: SubscriptionRow = {
   plan_key: "premium",
   status: "ACTIVE",
   pause_until: null,
+  discount_restore_price: null,
+  discount_currency: null,
+  discount_until_cycle: null,
+  discount_checked_at: null,
   created_at: new Date(),
 };
 

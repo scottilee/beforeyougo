@@ -113,6 +113,8 @@ export interface PayPalSubscription {
     failed_payments_count?: number;
     last_payment?: { amount: { value: string; currency_code: string }; time: string };
     outstanding_balance?: { value: string };
+    /** Per tenure: how many billing cycles PayPal has run so far. */
+    cycle_executions?: { tenure_type: "REGULAR" | "TRIAL"; cycles_completed: number }[];
   };
   subscriber?: { email_address?: string; name?: { given_name?: string; surname?: string } };
   links?: { rel: string; href: string }[];
@@ -137,6 +139,17 @@ export async function currentPrice(sub: PayPalSubscription, planPrice: number): 
   const v = sub.plan?.billing_cycles?.find((c) => c.sequence === 1)?.pricing_scheme?.fixed_price
     ?.value;
   return v ? Number(v) : planPrice;
+}
+
+/**
+ * Billing cycles PayPal has run on the regular tenure (the first charge at
+ * approval counts as one). The app's discount timer is measured in these.
+ */
+export function cyclesCompleted(sub: PayPalSubscription): number {
+  return (
+    sub.billing_info?.cycle_executions?.find((c) => c.tenure_type === "REGULAR")
+      ?.cycles_completed ?? 0
+  );
 }
 
 export async function listTransactions(id: string, sinceIso: string): Promise<PayPalTransaction[]> {
