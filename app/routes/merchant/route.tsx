@@ -176,12 +176,12 @@ export default function Merchant() {
     },
     {
       label: "Net revenue saved",
-      value: `${stats.netSaved.toFixed(2)}`,
-      hint: `offers cost ${stats.offerCost.toFixed(2)}`,
+      value: `$${stats.netSaved.toFixed(2)}`,
+      hint: `offers cost $${stats.offerCost.toFixed(2)}`,
     },
     {
       label: "Saved per attempt",
-      value: stats.avgSaved === null ? "—" : `${stats.avgSaved.toFixed(2)}`,
+      value: stats.avgSaved === null ? "—" : `$${stats.avgSaved.toFixed(2)}`,
       hint: `across ${stats.sessions} cancel attempts`,
     },
     { label: "Retained", value: String(stats.retained), hint: "left with a remedy, not a cancel" },

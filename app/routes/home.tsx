@@ -308,7 +308,7 @@ export default function Home() {
 
 /** Whole dollars when the price is whole ($29), cents otherwise ($23.20). */
 function usd(n: number): string {
-  return `${n.toFixed(n % 1 ? 2 : 0)}`;
+  return `$${n.toFixed(n % 1 ? 2 : 0)}`;
 }
 
 function statusLine(status: string): string {

@@ -1,12 +1,12 @@
 %syntax-version=1.0.0
 %project=beforeyougo
 
-better_auth 2026-01-01T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # Better Auth core tables (user, session, account, verification)
-appschema [better_auth] 2026-01-02T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # Profile extension table keyed to the Better Auth user
-better_auth_issuer [better_auth] 2026-08-19T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # account.issuer (Better Auth 1.7): credential sign-in matches issuer = 'local:credential'
-better_auth_issuer_optional [better_auth_issuer] 2026-10-07T00:00:00Z Scott Lee <scottlee@kaylolabs.com> # account.issuer nullable: Better Auth 1.7.3+ no longer writes it
-retention [appschema] 2026-11-10T00:30:00Z Scott Lee <scottlee@kaylolabs.com> # Fair-exit retention: subscription map, sessions, offer ledger, webhook events, profile.role
-demo_outbox [retention] 2026-11-10T02:00:00Z Scott Lee <scottlee@kaylolabs.com> # sent_email: the demo email transport's outbox (shown on the merchant dashboard)
-winback [demo_outbox] 2026-11-10T06:30:00Z Scott Lee <scottlee@kaylolabs.com> # winback_reminder: opt-in follow-ups after a cancel, with a fixed rejoin offer
-policy_settings [winback] 2026-11-10T08:00:00Z Scott Lee <scottlee@kaylolabs.com> # policy_settings: the merchant's overrides of the retention policy defaults (singleton row)
-discount_reset [policy_settings] 2026-11-11T20:00:00Z Scott Lee <scottlee@kaylolabs.com> # subscription.discount_*: when a discount's cycles are used up, restore the regular price
+better_auth 2026-01-01T00:00:00Z Scott Lee <scottleehello@gmail.com> # Better Auth core tables (user, session, account, verification)
+appschema [better_auth] 2026-01-02T00:00:00Z Scott Lee <scottleehello@gmail.com> # Profile extension table keyed to the Better Auth user
+better_auth_issuer [better_auth] 2026-08-19T00:00:00Z Scott Lee <scottleehello@gmail.com> # account.issuer (Better Auth 1.7): credential sign-in matches issuer = 'local:credential'
+better_auth_issuer_optional [better_auth_issuer] 2026-10-07T00:00:00Z Scott Lee <scottleehello@gmail.com> # account.issuer nullable: Better Auth 1.7.3+ no longer writes it
+retention [appschema] 2026-11-10T00:30:00Z Scott Lee <scottleehello@gmail.com> # Fair-exit retention: subscription map, sessions, offer ledger, webhook events, profile.role
+demo_outbox [retention] 2026-11-10T02:00:00Z Scott Lee <scottleehello@gmail.com> # sent_email: the demo email transport's outbox (shown on the merchant dashboard)
+winback [demo_outbox] 2026-11-10T06:30:00Z Scott Lee <scottleehello@gmail.com> # winback_reminder: opt-in follow-ups after a cancel, with a fixed rejoin offer
+policy_settings [winback] 2026-11-10T08:00:00Z Scott Lee <scottleehello@gmail.com> # policy_settings: the merchant's overrides of the retention policy defaults (singleton row)
+discount_reset [policy_settings] 2026-11-11T20:00:00Z Scott Lee <scottleehello@gmail.com> # subscription.discount_*: when a discount's cycles are used up, restore the regular price

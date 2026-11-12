@@ -51,6 +51,9 @@ SHA="$(git rev-parse --short HEAD 2>/dev/null || date +%s)"
 if ! git diff --quiet HEAD -- . 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard -- . 2>/dev/null)" ]; then
   SHA="${SHA}-dirty-$(date -u +%m%d%H%M)"
 fi
+# IMAGE_TAG=<tag> SKIP_BUILD=1 deploys an image built earlier under that exact tag
+# (a dirty tag carries the minute it was built, so it can't be recomputed).
+SHA="${IMAGE_TAG:-$SHA}"
 
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 have_secret() { gcloud secrets describe "$1" --project "$GCP_PROJECT" >/dev/null 2>&1; }
