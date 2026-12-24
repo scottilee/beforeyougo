@@ -1,1 +1,1 @@
-function solve(x) { return x - 1; }
+function solve(x) { return x + 1; }
