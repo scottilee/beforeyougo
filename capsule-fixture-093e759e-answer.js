@@ -1,1 +1,1 @@
-export const answer = 0;
+export {answer} from "./capsule-fixture-093e759e-constant.js";
